@@ -104,7 +104,12 @@ function createBasketballTexture() {
   return tex;
 }
 
+const AUDIO_ENABLED = false;
+
 function createAudioEffects() {
+  if (!AUDIO_ENABLED) {
+    return { bounce() {}, rim() {}, swish() {} };
+  }
   let ctx = null;
   function ensure() {
     if (!ctx) {
@@ -314,10 +319,10 @@ export function basketballGame(scene) {
 
   function isInsideCourtZone(pos) {
     return (
-      pos.x >= COURT_BOUNDS.minX - 2.0 &&
-      pos.x <= COURT_BOUNDS.maxX + 2.0 &&
-      pos.z >= COURT_BOUNDS.minZ - 2.0 &&
-      pos.z <= COURT_BOUNDS.maxZ + 2.0 &&
+      pos.x >= COURT_BOUNDS.minX &&
+      pos.x <= COURT_BOUNDS.maxX &&
+      pos.z >= COURT_BOUNDS.minZ &&
+      pos.z <= COURT_BOUNDS.maxZ &&
       pos.y < 3.5
     );
   }
@@ -411,7 +416,7 @@ export function basketballGame(scene) {
   }
 
   function startCharge(feetPos, playerYaw) {
-    if (mode !== 'dribble') return false;
+    if (mode !== 'dribble' || !inCourtZone) return false;
     targetHoop = pickBestHoop(feetPos, playerYaw);
     mode = 'charge';
     charge = 0.10;
@@ -630,31 +635,29 @@ export function basketballGame(scene) {
     const holding = mode === 'dribble' || mode === 'charge' || mode === 'jump';
 
     if (hudEl) {
-      hudEl.hidden = !(inCourtZone || holding || mode === 'flight');
+      hudEl.hidden = !inCourtZone;
     }
     if (meterWrap) {
-      meterWrap.hidden = mode !== 'charge';
+      meterWrap.hidden = !inCourtZone || mode !== 'charge';
     }
     if (shootBtn) {
-      shootBtn.hidden = !(mode === 'dribble' || mode === 'charge');
+      shootBtn.hidden = !inCourtZone || !(mode === 'dribble' || mode === 'charge');
     }
     if (dropBtn) {
-      dropBtn.hidden = !(mode === 'dribble' || mode === 'charge');
+      dropBtn.hidden = !inCourtZone || !(mode === 'dribble' || mode === 'charge');
     }
 
     if (promptBtn) {
-      if (!canInteract || holding) {
+      if (!inCourtZone || !canInteract || holding) {
         promptBtn.hidden = true;
       } else if (nearBall) {
         promptBtn.hidden = false;
         const label = desktop ? '捡起篮球  [E / B]' : '捡起篮球';
         if (promptBtn.textContent !== label) promptBtn.textContent = label;
-      } else if (inCourtZone) {
+      } else {
         promptBtn.hidden = false;
         const label = desktop ? '召唤篮球  [B]' : '拿球开打';
         if (promptBtn.textContent !== label) promptBtn.textContent = label;
-      } else {
-        promptBtn.hidden = true;
       }
     }
   }
@@ -739,14 +742,14 @@ export function basketballGame(scene) {
       if (mode === 'dribble' || mode === 'charge') {
         return drop(feetPos, playerYaw);
       }
-      if (nearBall || inCourtZone || (feetPos && isInsideCourtZone(feetPos))) {
+      if (feetPos && isInsideCourtZone(feetPos)) {
         return pickup(feetPos);
       }
       return false;
     },
 
     pickupIfNear(feetPos) {
-      if (nearBall && mode === 'loose') return pickup(feetPos);
+      if (inCourtZone && nearBall && mode === 'loose') return pickup(feetPos);
       return false;
     },
 
@@ -783,8 +786,14 @@ export function basketballGame(scene) {
         if (toastTimer <= 0 && toastEl) toastEl.hidden = true;
       }
 
-      if (!canPlay && (mode === 'dribble' || mode === 'charge')) {
+      if ((!canPlay || !inCourtZone) && (mode === 'dribble' || mode === 'charge')) {
         drop(feetPos, playerYaw);
+        if (!inCourtZone) {
+          ball.position.x = THREE.MathUtils.clamp(ball.position.x, COURT_BOUNDS.minX + 0.5, COURT_BOUNDS.maxX - 0.5);
+          ball.position.z = THREE.MathUtils.clamp(ball.position.z, COURT_BOUNDS.minZ + 0.5, COURT_BOUNDS.maxZ - 0.5);
+          ball.position.y = COURT_FLOOR_Y + BALL_RADIUS;
+          ballVel.set(0, 0, 0);
+        }
       }
 
       const fx = -Math.sin(playerYaw);

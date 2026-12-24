@@ -291,7 +291,11 @@ export function softDisk() {
   const canvas=document.createElement('canvas');
   canvas.width=canvas.height=128;
   const ctx=canvas.getContext('2d'), g=ctx.createRadialGradient(64,64,0,64,64,64);
-  for(const [r,a] of [[0,1],[.2,.62],[.5,.19],[1,0]]) g.addColorStop(r,'rgba(255,255,255,'+a+')');
+  for(let i=0;i<=16;i++){
+    const r=i/16;
+    const a=r>=1?0:Math.exp(-6.5*r*r)*Math.pow(1-r,2);
+    g.addColorStop(r,'rgba(255,255,255,'+a.toFixed(5)+')');
+  }
   ctx.fillStyle=g;
   ctx.fillRect(0,0,128,128);
   return new T.CanvasTexture(canvas);
@@ -397,9 +401,9 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
   const glow=new T.Group();
   scene.add(glow);
   const map=softDisk();
-  const options={map,transparent:true,depthWrite:false,blending:T.AdditiveBlending};
+  const options={map,transparent:true,depthWrite:false,blending:T.AdditiveBlending,fog:false};
   const halo=new T.SpriteMaterial({...options,color:0xffdf99});
-  const pool=new T.MeshBasicMaterial({...options,color:0xffbf65});
+  const pool=new T.MeshBasicMaterial({...options,color:0xffbf65,fog:true});
   const view=new URLSearchParams(location.search).get("ground");
   const initMode=['fixture','study','tubes','spill','night','nightTrees'].includes(view)?2:['dusk','amber','sunset','glow28'].includes(view)?1:0;
 
@@ -519,8 +523,8 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
 
     const lit = a.lampPower;
     glow.visible = lit > 0.02;
-    halo.opacity = lit * 0.56;
-    pool.opacity = lit * 0.42;
+    halo.opacity = lit * 0.15;
+    pool.opacity = lit * 0.18;
     power.value = lit;
     if(arcade) arcade.emissive.set(0xfff5df).multiplyScalar(0.74 + lit * 2.1);
     if(globe) globe.emissive.set(0xffdc94).multiplyScalar(0.22 + lit * 5.0);
@@ -1000,7 +1004,7 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
         geometry.computeBoundingBox();
         const centre=geometry.boundingBox.getCenter(new T.Vector3());
         const light=new T.Sprite(halo);
-        light.scale.setScalar(3.8);
+        light.scale.setScalar(2.6);
         light.position.copy(centre);
         const spill=new T.Mesh(new T.PlaneGeometry(10,9),pool);
         spill.rotation.x=-Math.PI/2;
@@ -1024,7 +1028,7 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
         if(lamps.some(v=>v.distanceToSquared(pos)<1)) continue;
         lamps.push(pos);
         const light=new T.Sprite(halo);
-        light.scale.setScalar(5);
+        light.scale.setScalar(3.2);
         light.position.copy(pos);
         glow.add(light);
       }
@@ -1033,7 +1037,7 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
     lamps.forEach(({x,z},i)=>pools.setMatrixAt(i,new T.Matrix4().makeRotationX(-Math.PI/2).setPosition(x,.105,z)));
     glow.add(pools);
     // Blue architectural lighting visible in the September 2006 night photo.
-    const trim=new T.MeshBasicMaterial({color:0x68c4ff,toneMapped:false});
+    const trim=new T.MeshBasicMaterial({color:new T.Color(0x3898ff).multiplyScalar(0.55),toneMapped:false});
     const strips=[];
     // Read the V7+ wing extents and terrace elevations from the calibrated footprint.
     const outlines={
@@ -1094,7 +1098,7 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
     const lines=new T.InstancedMesh(new T.BoxGeometry(1,1,1,4,4,4),trim,strips.length);
     strips.forEach(([x,y,z,w,h,d],i)=>lines.setMatrixAt(i,new T.Matrix4().makeScale(w,h,d).setPosition(x,y,z)));
     const auraMaterial=new T.MeshBasicMaterial({
-      color:0x186eff,transparent:true,opacity:.23,blending:T.AdditiveBlending,depthWrite:false
+      color:0x186eff,transparent:true,opacity:.075,blending:T.AdditiveBlending,depthWrite:false
     });
     auraMaterial.onBeforeCompile=shader=>{
       shader.vertexShader='varying float nearGlow; varying vec3 glowLocal; varying vec3 glowShort;\n'+shader.vertexShader.replace('#include <begin_vertex>',`
