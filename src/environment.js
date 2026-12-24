@@ -87,7 +87,7 @@ export function evaluateAtmosphere(minutes, season, weather) {
   // fading out naturally above ~10° (sinElev ~ 0.17) so mid-afternoon is never overly red
   const golden = Math.max(0, 1 - Math.abs(sinElev - 0.02) / 0.13);
   const goldenSmooth = golden * golden * (3 - 2 * golden);
-  const twilight = T.MathUtils.smoothstep(sinElev, -0.14, 0.03);
+  const twilight = T.MathUtils.smoothstep(sinElev, -0.09, 0.04);
   // Evening lamp power: turns on smoothly as sun dips below ~7°
   const evening = 1.0 - T.MathUtils.smoothstep(sinElev, -0.03, 0.12);
   // Extra lamp boost in gloomy rain/overcast dusk
@@ -107,7 +107,7 @@ export function evaluateAtmosphere(minutes, season, weather) {
 
   // Sun / Moon intensity
   const clearDayIntensity = isWinter ? 2.15 : 2.45;
-  const clearIntensity = T.MathUtils.lerp(0.20, clearDayIntensity, dayFactor) * (1 - 0.14 * goldenSmooth);
+  const clearIntensity = T.MathUtils.lerp(0.20, clearDayIntensity, dayFactor) + goldenSmooth * 0.45;
   const weatherAtten = isPrecip ? 0.22 : isOvercast ? 0.36 : 1.0;
   const sunIntensity = Math.max(0.16, clearIntensity * T.MathUtils.lerp(1.0, weatherAtten, dayFactor));
 
@@ -127,7 +127,7 @@ export function evaluateAtmosphere(minutes, season, weather) {
   const hemiGroundNight = new T.Color(isWinter ? 0x1e293b : 0x141c2b);
   const hemiGround = hemiGroundNight.clone().lerp(hemiGroundDay, dayFactor);
 
-  let hemiIntensity = T.MathUtils.lerp(0.24, isWinter ? 0.95 : 0.85, dayFactor);
+  let hemiIntensity = T.MathUtils.lerp(0.24, isWinter ? 0.95 : 0.85, dayFactor) + goldenSmooth * 0.16;
   if (cloudiness > 0) {
     // Overcast / snow brightens diffuse fill slightly in daytime, stays moody at night
     const cloudHemiMul = isPrecip ? (isWinter ? 1.06 : 0.84) : 1.04;
@@ -144,7 +144,7 @@ export function evaluateAtmosphere(minutes, season, weather) {
 
   // Fog color & density (always stays dark at night so fog matches night sky and never washes out buildings or leaf edges)
   const fogDay = new T.Color(isWinter ? 0xe4eef8 : 0xdbeafe);
-  const fogGolden = new T.Color(isWinter ? 0xe8cdb8 : 0xf0cfa8);
+  const fogGolden = new T.Color(isWinter ? 0xc9a084 : 0xd4966a);
   const fogNight = new T.Color(0x0c1528);
   const fogColor = fogNight.clone().lerp(fogGolden, twilight * (1 - highSun * 0.7)).lerp(fogDay, highSun);
   if (cloudiness > 0) {
@@ -154,7 +154,7 @@ export function evaluateAtmosphere(minutes, season, weather) {
     fogColor.lerp(overcastFog, cloudiness * 0.90);
   }
 
-  let fogDensity = T.MathUtils.lerp(0.0018, 0.00048, highSun) + goldenSmooth * 0.00055;
+  let fogDensity = T.MathUtils.lerp(0.0011, 0.00048, highSun) + goldenSmooth * 0.00025;
   if (isOvercast) fogDensity += T.MathUtils.lerp(0.00035, 0.00075, dayFactor);
   if (isPrecip) fogDensity += T.MathUtils.lerp(0.00075, isWinter ? 0.0019 : 0.0022, dayFactor);
 
@@ -381,7 +381,7 @@ export function createSkyDome(scene) {
     const zenith = zNight.clone().lerp(zDusk, atmo.twilight).lerp(zDay, atmo.highSun);
 
     const hNight = new T.Color(0x132240);
-    const hDusk = new T.Color(isWinter ? 0xdfb99c : 0xe8bc96);
+    const hDusk = new T.Color(isWinter ? 0xd49876 : 0xe08d58);
     const hDay = new T.Color(isWinter ? 0xd9e8f6 : 0xbde0fb);
     const horizon = hNight.clone().lerp(hDusk, atmo.twilight * (1 - atmo.highSun * 0.78)).lerp(hDay, atmo.highSun);
 

@@ -1133,8 +1133,11 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
     skyDome.update(camera, currentAtmo, dt);
     precip.update(camera, currentAtmo, dt);
   };
-  // Raise exposure after dusk to keep paths and court markings navigable.
-  setup.exposure = () => T.MathUtils.lerp(4.6, 1.05, currentAtmo.dayFactor);
+  // Raise exposure only after twilight deepens so sunset/dusk never washes out into bright fog.
+  setup.exposure = () => {
+    const nightBoost = 1.0 - T.MathUtils.smoothstep(currentAtmo.sinElev, -0.16, -0.04);
+    return T.MathUtils.lerp(1.05 + currentAtmo.goldenSmooth * 0.22, 4.6, nightBoost);
+  };
   setup.getMinutes = () => state.minutes;
   setup.state = state;
   setup.applyState = applyState;
