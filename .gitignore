@@ -1,0 +1,17 @@
+node_modules/
+dist/
+.DS_Store
+
+# Temporarily exclude real memory photos & data until organized
+public/memories/
+
+# Local verification renders & backup/unused assets
+renders/
+public/avatar.glb
+public/glass14.webp
+public/glass16.webp
+public/bush_real.glb
+public/tree_deciduous.glb
+public/tree_pine.glb
+public/grass_clump.glb
+public/foliage_manifest.pre_sat2018.json

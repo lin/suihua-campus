@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1600" height="1100" viewBox="0 0 1600 1100">
+  <filter id="grain"><feTurbulence type="fractalNoise" baseFrequency=".72" numOctaves="3" stitchTiles="stitch"/><feColorMatrix type="saturate" values="0"/></filter>
+  <filter id="vein"><feTurbulence baseFrequency=".008 .018" numOctaves="3" seed="8" result="noise"/><feDisplacementMap in="SourceGraphic" in2="noise" scale="65"/><feGaussianBlur stdDeviation=".6"/></filter>
+  <path fill="#111515" d="M0 0h1600v1100H0z"/>
+  <g fill="none" stroke="#a1a7a3" opacity=".08" filter="url(#vein)">
+    <path stroke-width="2" d="M-90 830 230 650 420 610 690 410 910 365 1170 160 1510-30M1050 1150 1120 960 1290 820 1470 750 1680 550"/>
+    <path stroke-width=".8" d="M230 650 440 710 690 650 860 530 910 365M1170 160 1310 190 1640 10M1120 960 990 860 800 850"/>
+  </g>
+  <path filter="url(#grain)" opacity=".045" d="M0 0h1600v1100H0z"/>
+</svg>

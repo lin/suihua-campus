@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>绥化一中 · 校园俯视图</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#e8eee8;color:#203d39;font:14px system-ui;overflow:hidden}
+header{height:auto;flex-wrap:wrap;padding:8px 14px;display:flex;align-items:center;gap:6px;background:#fafcfb;overflow:auto;white-space:nowrap}
+strong{margin-right:auto}button,a{font:inherit;border:0;border-radius:7px;padding:8px 12px;cursor:pointer;color:inherit;background:#eaf0ee;text-decoration:none}
+button[aria-pressed=true]{background:#186355;color:white}
+label{display:flex;align-items:center;gap:5px}input{accent-color:#186355;width:112px}output{min-width:38px}canvas{display:block;touch-action:none;cursor:grab}canvas:active{cursor:grabbing}
+#status{position:fixed;inset:45% 0 auto;text-align:center;pointer-events:none}
+@media(max-width:1570px){header{height:auto;flex-wrap:wrap;gap:4px;padding:5px 8px}header strong{display:none}button,a{padding:6px 9px}}
+</style>
+<header>
+<strong>绥化一中　/　俯视图</strong>
+<button data-view="all">全校</button><button data-view="north">正北图</button><button data-view="bird">2012 鸟瞰</button><button data-view="position">鸟瞰机位</button><button data-view="senior">高三楼</button><button data-view="arcade">连廊入口</button><button data-view="corridor">高三连廊</button><button data-view="park">中心公园</button><button data-view="books">雕塑广场</button><button data-view="field">跑道与公厕</button>
+<button data-view="west">北侧生活区</button><button data-view="north95">北门小棚与公厕</button><button data-view="service93">热水房与超市</button><button data-view="coal">煤场</button><button data-view="service">生活区小楼</button><button data-view="dining">餐厅门前</button><button data-view="dorm">高一寝室</button>
+<button data-view="gate">正门沿线</button><button data-view="bend">围墙转折</button><button data-view="approach">正门通道</button><button data-view="portal">正门细部</button><button data-view="art">艺术楼</button><button data-view="artSouth">艺术楼南门</button><button data-view="main">高一楼</button><button data-view="flags">南门旗杆</button>
+<button data-view="library">图书馆</button><button data-view="mess">食堂与超市</button><button data-view="gym">体育馆</button><button data-view="gymRail">体育馆扶手</button><button data-view="dormRail">高三寝室扶手</button><button data-view="street">正门外人行道</button><button data-view="courts">篮球场</button><button data-view="westRoad">西墙水泥路</button><button data-view="avenue">高一主路</button><button data-view="axis">主楼中线</button><button data-view="gap">楼间距</button><button data-view="strip">广场台阶</button><button data-view="northWC">高三公厕</button><button data-view="wc">公厕入口</button>
+<button id="year" aria-pressed="false">2018 对照</button>
+<button id="angle" aria-pressed="false">垂直俯视</button>
+<button id="trial" aria-pressed="false">变角试算</button>
+<label><span id="source">2010 卫星图</span> <input type="range" id="blend" min="0" max="100" value="0" step="1"></label><output id="percent">0%</output>
+<button id="walls" aria-pressed="true">墙脚</button><button id="trees" aria-pressed="true">树木</button><button id="names" aria-pressed="true">地名</button>
+<button id="save">保存 PNG</button><a href="/">返回漫步</a>
+</header>
+<canvas id="map"></canvas><div id="status">正在读取校园模型…</div>
+<script type="module" src="/src/map.js"></script>
+</html>
