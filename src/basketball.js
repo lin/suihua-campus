@@ -33,77 +33,6 @@ const SWEET_CENTER = 0.72;
 const SWEET_PERFECT = 0.065;
 const SWEET_GOOD = 0.135;
 
-function createBasketballTexture() {
-  const c = document.createElement('canvas');
-  c.width = 512;
-  c.height = 256;
-  const ctx = c.getContext('2d');
-
-  // Rich orange-tan pebbled leather base
-  const grad = ctx.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0, '#d9661f');
-  grad.addColorStop(0.5, '#c95616');
-  grad.addColorStop(1, '#b64910');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 512, 256);
-
-  // Subtle leather pebble grain
-  ctx.fillStyle = 'rgba(70, 24, 4, 0.14)';
-  for (let i = 0; i < 1800; i++) {
-    const x = (i * 197) % 512;
-    const y = (i * 89 + (i % 7) * 13) % 256;
-    ctx.fillRect(x, y, 2, 2);
-  }
-
-  // Classic black basketball seams
-  ctx.strokeStyle = '#1d1917';
-  ctx.lineWidth = 5;
-  ctx.lineCap = 'round';
-
-  // Equator seam
-  ctx.beginPath();
-  ctx.moveTo(0, 128);
-  ctx.lineTo(512, 128);
-  ctx.stroke();
-
-  // Meridian seams
-  for (const x of [128, 384]) {
-    ctx.beginPath();
-    ctx.moveTo(x, 0);
-    ctx.lineTo(x, 256);
-    ctx.stroke();
-  }
-
-  // Side curved ribs
-  for (const cx of [0, 256, 512]) {
-    ctx.beginPath();
-    for (let y = 0; y <= 256; y += 6) {
-      const t = (y / 256) * Math.PI;
-      const dx = Math.sin(t) * 66;
-      const px = cx + (cx === 512 ? -dx : dx);
-      if (y === 0) ctx.moveTo(px, y);
-      else ctx.lineTo(px, y);
-    }
-    ctx.stroke();
-    if (cx === 256) {
-      ctx.beginPath();
-      for (let y = 0; y <= 256; y += 6) {
-        const t = (y / 256) * Math.PI;
-        const px = cx - Math.sin(t) * 66;
-        if (y === 0) ctx.moveTo(px, y);
-        else ctx.lineTo(px, y);
-      }
-      ctx.stroke();
-    }
-  }
-
-  const tex = new THREE.CanvasTexture(c);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  tex.wrapS = THREE.RepeatWrapping;
-  tex.wrapT = THREE.ClampToEdgeWrapping;
-  return tex;
-}
-
 const AUDIO_ENABLED = false;
 
 function createAudioEffects() {
@@ -194,13 +123,22 @@ export function basketballGame(scene) {
   const sfx = createAudioEffects();
 
   // 3D Basketball mesh
-  const ballGeo = new THREE.SphereGeometry(BALL_RADIUS, 28, 20);
+  const ballGeo = new THREE.SphereGeometry(BALL_RADIUS, 64, 48);
+  const loader = new THREE.TextureLoader();
+  const leather = loader.load(import.meta.env.BASE_URL + 'ball-leather.png');
+  const relief = loader.load(import.meta.env.BASE_URL + 'ball-relief.png');
+  leather.colorSpace = THREE.SRGBColorSpace;
+  leather.wrapS = relief.wrapS = THREE.RepeatWrapping;
+  leather.anisotropy = relief.anisotropy = 4;
   const ballMat = new THREE.MeshStandardMaterial({
-    map: createBasketballTexture(),
+    map: leather,
+    bumpMap: relief,
+    bumpScale: 0.0019,
     roughness: 0.68,
     metalness: 0.02,
   });
   const ball = new THREE.Mesh(ballGeo, ballMat);
+  ball.rotation.set(0.16, 0.13, -0.34);
   ball.castShadow = true;
   ball.receiveShadow = true;
   ball.position.set(-13.0, COURT_FLOOR_Y + BALL_RADIUS, -141.5);

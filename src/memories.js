@@ -1,7 +1,7 @@
 import * as T from 'three';
 import { softDisk } from './lighting.js';
 
-export const MEMORIES_ENABLED = import.meta.env.VITE_ENABLE_MEMORIES === 'true';
+export const MEMORIES_ENABLED = false;
 
 const BASE = import.meta.env.BASE_URL;
 const resolveAsset = (p) => (p && p.startsWith('/') ? `${BASE}${p.slice(1)}` : p);
@@ -28,7 +28,7 @@ export function memories(scene, camera, student) {
     if (toggle) toggle.hidden = true;
     if (button) button.hidden = true;
     return {
-      dialog,
+      dialog: dialog || { open: false },
       open() {},
       getItems() {
         return [];

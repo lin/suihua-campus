@@ -81,10 +81,10 @@ export function cinematic(renderer,scene,camera,_roots,mobile,hdr) {
   const size=new T.Vector2();
   const maxPixels = mobile ? 1200000 : 8294400;
 
-  const draw = () => {
+  const draw = (pixelLimit = maxPixels) => {
     prepare();
     renderer.getDrawingBufferSize(size);
-    const ratio = Math.min(1, Math.sqrt(maxPixels / Math.max(1, size.x * size.y)));
+    const ratio = Math.min(1, Math.sqrt(pixelLimit / Math.max(1, size.x * size.y)));
     const w = Math.max(1, Math.round(size.x * ratio));
     const h = Math.max(1, Math.round(size.y * ratio));
     if(world.width !== w || world.height !== h){

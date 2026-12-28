@@ -41,6 +41,9 @@ const views = {
   court: [4,63,.08,0,.16],
   sail: [4, 67, .1, 0, -.234],
   sailEdge: [17, 73, 2.5, .785, -.12, true],
+  sailBack: [22, 90, 6.5, 1.809, .10, true],
+  sailTip: [16, 96, 6.0, 2.387, -.018, true],
+  sailCrown: [12.7, 87.6, 10.5, 1.821, .595, true],
   link: [-58, 120.5, .09, 1.571, .054],
   entry: [-126.5, 126.6, 1.29, 3.14159, -.19],
   brass: [-124.6, 123.7, 2.95, 2.68, -.17, true],
@@ -160,6 +163,9 @@ const views = {
   trackDust: [134.5, 42.0, -.32, -.35, .20],
   waterTank: [-175.85, 130.65, 1.66, .96, -.02],
   waterTankClose: [-176.95, 131.85, 1.66, 1.24, -.04],
+  g3ConcreteDoor: [-157.0, 31.2, 1.63, Math.PI, .18],
+  g3ConcreteSat: [-124.0, 38.0, 96.0, 0.0, 1.54, true],
+  g3ConcreteRamp: [-78.5, 42.5, .84, Math.PI/2, -.02],
 };
 const key = new URLSearchParams(location.search).get('ground');
 export const groundView = Object.hasOwn(views,key) ? views[key] : null;
@@ -230,6 +236,13 @@ export function groundFinish(campus,renderer){
   const mask=siteMask();
   const tinted = new WeakSet();
   const anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
+  const g3PatchTex=new T.TextureLoader().load(`${import.meta.env.BASE_URL}textures/g3_plaza_patches142.webp`);
+  g3PatchTex.colorSpace=T.NoColorSpace;
+  g3PatchTex.wrapS=T.ClampToEdgeWrapping;
+  g3PatchTex.wrapT=T.ClampToEdgeWrapping;
+  g3PatchTex.minFilter=T.LinearFilter;
+  g3PatchTex.magFilter=T.LinearFilter;
+  g3PatchTex.generateMipmaps=false;
   campus.traverse(obj=>{
     const m=obj.material;
     if(m?.name==='Slabs75'||m?.name==='Chalk75'){
@@ -286,21 +299,181 @@ export function groundFinish(campus,renderer){
       m.metalness=0.0;
       m.envMapIntensity=0.08;
       if('specularIntensity' in m) m.specularIntensity=0.08;
-      m.customProgramCacheKey=()=>'track-curb-v138';
+      m.customProgramCacheKey=()=>'track-curb-v196';
       m.onBeforeCompile=shader=>{
-        shader.vertexShader='varying vec3 curbWPos;\n'+shader.vertexShader.replace(
-          '#include <begin_vertex>','#include <begin_vertex>\ncurbWPos=(modelMatrix*vec4(position,1.)).xyz;');
-        shader.fragmentShader=`
-          varying vec3 curbWPos;
-          float curbHash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453); }
-        `+shader.fragmentShader.replace('#include <color_fragment>',`
+        // One UV tile per stone. World-space grid cells cut diagonally across bends.
+        shader.vertexShader='varying float curbTile;\n'+shader.vertexShader.replace(
+          '#include <begin_vertex>','#include <begin_vertex>\ncurbTile=floor(uv.x);');
+        shader.fragmentShader='varying float curbTile;\n'+shader.fragmentShader.replace(
+          '#include <color_fragment>',`
           #include <color_fragment>
-          vec2 blockId=floor(vec2(curbWPos.x,-curbWPos.z)*1.0);
-          float bh=curbHash(blockId);
-          float bh2=curbHash(blockId+19.3);
-          // Subtle per-block precast concrete tone & weathered dust variation
-          diffuseColor.rgb*=mix(0.86,1.08,bh)*mix(vec3(0.96,0.97,1.0),vec3(1.04,0.99,0.93),bh2);
+          float tint=fract((curbTile+.5)*.618034);
+          diffuseColor.rgb*=mix(.965,1.035,tint)*vec3(1.035,1.015,.985);
         `);
+      };
+      m.needsUpdate=true;
+      return;
+    }
+    if(m?.name==='Mat_G3Plaza_Concrete140'||m?.name==='Mat_G3Ramp_Concrete140'){
+      const isRamp=m.name==='Mat_G3Ramp_Concrete140';
+      for(const t of [m.map,m.normalMap,m.roughnessMap])if(t)t.anisotropy=anisotropy;
+      m.metalness=0.0;
+      m.roughness=isRamp?0.89:0.95;
+      m.envMapIntensity=isRamp?0.08:0.06;
+      if('specularIntensity' in m) m.specularIntensity=isRamp?0.08:0.06;
+      if(m.normalScale) m.normalScale.set(isRamp?1.05:1.55,isRamp?1.05:1.55);
+      m.customProgramCacheKey=()=>isRamp?'g3-ramp-concrete-v143':'g3-plaza-concrete-v143';
+      m.onBeforeCompile=shader=>{
+        shader.uniforms.groundWear={value:mask};
+        if(!isRamp) shader.uniforms.g3PatchMap={value:g3PatchTex};
+        shader.vertexShader='varying vec2 groundUV; varying vec3 concWPos;\n'+shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nvec3 pointG=(modelMatrix*vec4(position,1.)).xyz; concWPos=pointG; groundUV=(vec2(pointG.x,-pointG.z)+vec2(256.,64.))/vec2(512.,256.);'
+        );
+        const helpers=`
+          varying vec2 groundUV;
+          varying vec3 concWPos;
+          uniform sampler2D groundWear;
+          ${isRamp?'':'uniform sampler2D g3PatchMap;'}
+          float cHash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453123); }
+          float cNoise(vec2 p){
+            vec2 i=floor(p), f=fract(p);
+            f=f*f*(3.-2.*f);
+            return mix(mix(cHash(i),cHash(i+vec2(1.,0.)),f.x),
+                       mix(cHash(i+vec2(0.,1.)),cHash(i+vec2(1.,1.)),f.x),f.y);
+          }
+          float cFbm(vec2 p){
+            float v=0., a=0.5;
+            mat2 rot=mat2(0.8,0.6,-0.6,0.8);
+            for(int k=0;k<4;k++){ v+=a*cNoise(p); p=rot*p*2.03+vec2(13.7,29.3); a*=0.5; }
+            return v;
+          }
+          ${isRamp?'':`
+          // Returns vec4(newMask, oldMask, edgeLip, dustB) for organic hand-troweled opaque concrete repairs
+          vec4 evalG3Patch(vec2 siteC){
+            float eLo=cFbm(siteC*1.25+vec2(3.1,7.7));
+            float eMid=cFbm(siteC*3.6+vec2(17.2,9.4));
+            float eHi=cNoise(siteC*11.5+vec2(11.3,5.9));
+            // Organic troweled & chipped boundary irregularity (~8-18cm)
+            vec2 pWarp=(vec2(eLo,eMid)-0.5)*0.0065;
+            vec2 pUv=(siteC-vec2(-162.0,-4.0))/vec2(94.0,88.0)+pWarp;
+            float inB=step(0.0,pUv.x)*step(pUv.x,1.0)*step(0.0,pUv.y)*step(pUv.y,1.0);
+            vec3 pd=texture2D(g3PatchMap,clamp(pUv,0.0,1.0)).rgb*inB;
+            float newRaw=pd.r+(eLo-0.5)*0.24+(eMid-0.5)*0.16+(eHi-0.5)*0.08;
+            float newMask=smoothstep(0.40,0.48,newRaw)*inB;
+            // Thin feathered mortar apron spilling past the thick opaque patch core
+            float oldRaw=pd.g+(eLo-0.5)*0.26+(eMid-0.5)*0.15+(eHi-0.5)*0.08;
+            float oldMask=smoothstep(0.36,0.54,oldRaw)*inB*(1.0-newMask);
+            float edgeLip=smoothstep(0.33,0.41,newRaw)*(1.0-smoothstep(0.45,0.53,newRaw))*inB;
+            return vec4(newMask,oldMask,edgeLip,pd.b);
+          }
+          `}
+        `;
+        shader.fragmentShader=helpers+shader.fragmentShader
+          .replace('#include <map_fragment>',`
+            #include <map_fragment>
+            float wear=clamp(texture2D(groundWear,groundUV).r*1.36,0.58,1.12);
+            diffuseColor.rgb*=wear;
+          `)
+          .replace('#include <color_fragment>', isRamp ? `
+            #include <color_fragment>
+            vec2 siteR=vec2(concWPos.x,-concWPos.z);
+            vec2 rSlabId=floor((siteR-vec2(-161.0,65.5))/3.8);
+            float rh1=cHash(rSlabId);
+            float rh2=cHash(rSlabId+vec2(29.3,17.1));
+            float rMacro=cFbm(siteR*0.14);
+            float rFine=cNoise(siteR*6.5);
+            // Newer, weathered cool-grey poured concrete ramp (Photo 3 foreground)
+            diffuseColor.rgb*=mix(0.93,1.05,rh1)*mix(vec3(0.96,0.98,1.01),vec3(1.02,1.00,0.97),rh2);
+            diffuseColor.rgb*=0.88+0.11*rMacro;
+            // Subtle weathered dust & close-up broom/aggregate grit
+            float rDust=smoothstep(0.48,0.85,cFbm(siteR*0.36+vec2(4.1,9.7)));
+            diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.49,0.46,0.42)*wear,rDust*0.18);
+            float rClose=1.0-smoothstep(.12,.95,length(fwidth(siteR))*6.5);
+            diffuseColor.rgb*=1.0+(rFine-0.5)*0.10*rClose;
+          ` : `
+            #include <color_fragment>
+            vec2 siteC=vec2(concWPos.x,-concWPos.z);
+            // Per-block (1.52m x 1.90m) irregular weathering shift to break any 7.6m tile repeat
+            vec2 cSlabId=floor((siteC-vec2(-161.0,65.5))/vec2(1.52,1.90));
+            float ch1=cHash(cSlabId);
+            float ch2=cHash(cSlabId+vec2(41.7,19.3));
+            float cMacro=cFbm(siteC*0.075);
+            float cMid=cFbm(siteC*0.34+vec2(9.2,17.4));
+            float cEdgeN=cFbm(siteC*1.15+vec2(3.1,7.7));
+            float cEdgeHi=cFbm(siteC*3.2+vec2(19.4,5.3));
+            float cFine=cNoise(siteC*6.8);
+            float cGrit=cNoise(siteC*22.0);
+            diffuseColor.rgb*=mix(0.86,1.11,ch1)*mix(vec3(0.94,0.96,1.00),vec3(1.06,0.99,0.91),ch2);
+
+            // Sample slab-aligned opaque patch & weathering mask
+            vec4 pEval=evalG3Patch(siteC);
+            float newMask=pEval.x;
+            float oldMask=pEval.y;
+            float edgeRim=pEval.z;
+            float dustB=pEval.w;
+
+            // Heavy Northeast China sun-baked sandy-taupe dust, spall stains & dark weathered grime on old concrete
+            float dusty=smoothstep(0.30,0.80,dustB*0.54+cMacro*0.46);
+            vec3 dustWarm=vec3(0.47,0.415,0.335)*wear;
+            diffuseColor.rgb=mix(diffuseColor.rgb,dustWarm,dusty*0.40);
+            float dampDark=smoothstep(0.46,0.84,(1.0-cMacro)*0.50+cMid*0.50);
+            diffuseColor.rgb*=1.0-dampDark*0.24;
+            // Non-repeating world-space freeze-thaw dark spall blotches & coarse pebble roughness on old slabs
+            float wSpall=smoothstep(0.62,0.78,cMid*0.55+cEdgeHi*0.45);
+            float wPits=smoothstep(0.66,0.92,cGrit*0.60+cFine*0.40);
+            diffuseColor.rgb*=1.0-wSpall*0.18-wPits*wSpall*0.18;
+            float chalk=smoothstep(0.74,0.91,cMid*0.50+cEdgeHi*0.50);
+            diffuseColor.rgb=mix(diffuseColor.rgb,vec3(0.57,0.545,0.495)*wear,chalk*0.22);
+
+            // Fresh hand-troweled cement mortar texture for opaque repairs (ZERO fake lines, ZERO old slab bleed!)
+            float trowelBroad=cFbm(siteC*0.85+vec2(21.4,6.3));
+            float trowelPass=cFbm(vec2(siteC.x*2.2+trowelBroad*1.4,siteC.y*4.8-trowelBroad*1.1));
+            float patchGrain=0.86+0.15*trowelBroad+0.10*(trowelPass-0.5)+0.08*(cFine-0.5)+0.06*(cGrit-0.5);
+
+            // Feathered thin mortar aprons & older grey patch smears (G channel)
+            vec3 oldPatchCol=vec3(0.49,0.48,0.455)*wear*patchGrain;
+            diffuseColor.rgb=mix(diffuseColor.rgb,oldPatchCol,oldMask*0.76);
+
+            // Primary newer whiter hand-troweled concrete patches & utility trench (R channel) — 100% OPAQUE!
+            // Subtle crumbled dark shadow lip right where thick new mortar meets old weathered slab
+            diffuseColor.rgb*=1.0-edgeRim*0.24;
+            vec3 newPatchCol=vec3(0.585,0.580,0.558)*wear*patchGrain;
+            // Subtle light dusty scuffs on top of fresh cement
+            float patchDust=smoothstep(0.54,0.86,cMid*0.6+trowelBroad*0.4);
+            newPatchCol=mix(newPatchCol,vec3(0.51,0.49,0.45)*wear,patchDust*0.18);
+            diffuseColor.rgb=mix(diffuseColor.rgb,newPatchCol,newMask);
+
+            // Strong close-up pockmarked gravel grit on old slabs, finer mortar on new patches
+            float closeFade=1.0-smoothstep(.22,1.1,length(fwidth(siteC))*22.0);
+            diffuseColor.rgb*=1.0+(cGrit-0.5)*mix(0.155,0.065,newMask)*closeFade;
+          `)
+          .replace('#include <roughnessmap_fragment>', isRamp ? `
+            #include <roughnessmap_fragment>
+            vec2 siteRR=vec2(concWPos.x,-concWPos.z);
+            float rShift=cHash(floor((siteRR-vec2(-161.0,65.5))/3.8)+vec2(61.2,11.8));
+            roughnessFactor=clamp(roughnessFactor+(rShift-0.5)*0.08,0.76,0.97);
+          ` : `
+            #include <roughnessmap_fragment>
+            vec2 siteCR=vec2(concWPos.x,-concWPos.z);
+            vec4 pEvalR=evalG3Patch(siteCR);
+            float rSlabC=cHash(floor((siteCR-vec2(-161.0,65.5))/vec2(1.52,1.90))+vec2(71.3,23.9));
+            // New troweled cement patches have their own smoother uniform roughness
+            float baseRough=clamp(roughnessFactor+(rSlabC-0.5)*0.10,0.74,0.98);
+            roughnessFactor=mix(baseRough,0.82+(cNoise(siteCR*8.0)-0.5)*0.08,pEvalR.x);
+          `)
+          .replace('#include <normal_fragment_maps>', isRamp ? '#include <normal_fragment_maps>' : `
+            #include <normal_fragment_maps>
+            // Completely flatten old slab normal-map grooves underneath opaque new white cement!
+            vec4 pEvalN=evalG3Patch(vec2(concWPos.x,-concWPos.z));
+            float flatAmt=clamp(pEvalN.x*0.97+pEvalN.y*0.78,0.0,0.97);
+            normal=normalize(mix(normal,nonPerturbedNormal,flatAmt));
+          `)
+          .replace('#include <lights_fragment_end>',`
+            #include <lights_fragment_end>
+            reflectedLight.directSpecular *= ${isRamp?'0.22':'0.16'};
+            reflectedLight.indirectSpecular *= ${isRamp?'0.18':'0.12'};
+          `);
       };
       m.needsUpdate=true;
       return;

@@ -119,15 +119,17 @@ function classifyDeciduous(tree) {
   const { x, z } = tree;
   // Outside west gate / street & outer perimeter windbreaks -> Poplar
   if (z > 4 || z < -118 || x > 124 || x < -190) return 'poplar';
+  // G3 teaching building slope & terrace steps band -> all Weeping Willow
+  if (x >= -92 && x <= -61 && z >= -118 && z <= -5) return 'willow';
   // West fence roadside strip -> Poplar
   if (z > -16) return 'poplar';
   // Central plaza, park path, and main front lawns -> Weeping Willow
-  if (x >= -88 && x <= 88 && z >= -118 && z <= -16) return 'willow';
+  if (x >= -92 && x <= 88 && z >= -118 && z <= -16) return 'willow';
   // Deterministic hash for mixed courtyard & teaching-building forecourts
   const h = Math.sin(x * 12.9898 + z * 78.233) * 43758.5453;
   const f = h - Math.floor(h);
   // G3 Teaching / Tech / Dorm courtyards: ~62% willow, 38% poplar
-  if (x < -88) return f < 0.62 ? 'willow' : 'poplar';
+  if (x < -92) return f < 0.62 ? 'willow' : 'poplar';
   // G1 Main Building / Art Building inner lawns: ~55% willow, 45% poplar
   return f < 0.55 ? 'willow' : 'poplar';
 }
@@ -491,7 +493,7 @@ function botanical(kind, variant) {
 }
 
 // Next-gen foliage shader: 3-tier wind + coherent volumetric normals + sunlit subsurface translucency
-function applyFoliageShader(material, kind, sssStrength, sssTintHex, windScale) {
+function applyFoliageShader(material, kind, sssStrength, sssTintHex, windScale, range = 0) {
   const sssTint = new T.Color(sssTintHex);
   const isWillow = kind === 'willow';
   const isGrass = kind === 'grass';
@@ -529,8 +531,11 @@ function applyFoliageShader(material, kind, sssStrength, sssTintHex, windScale) 
         transformed.xz += vec2(0.88, 0.48) * bend * (gust * 0.85 + 0.55 * wave + 0.18 * flutter);
         vTipMask = 0.55 + 0.45 * drape;
       ` : isGrass ? `
+        // Fade continuously in 3D before an instance leaves the metre-grid cache.
+        float d = distance(cameraPosition, instBase);
         float bend = max(0.0, position.y) * 0.12 * ${windScale.toFixed(3)};
         transformed.xz += vec2(0.92, 0.38) * bend * (gust * 0.75 + 0.32 * flutter);
+        transformed *= 1.0 - smoothstep(${(range*.58).toFixed(2)}, ${(range-.8).toFixed(2)}, d);
         vTipMask = clamp(position.y * 6.5, 0.0, 1.0);
       ` : `
         // Tier 1 macro tree sway + Tier 2 branch bob + Tier 3 leaf shimmer
@@ -564,7 +569,10 @@ function applyFoliageShader(material, kind, sssStrength, sssTintHex, windScale) 
         `
         : `
           #ifdef USE_MAP
-            vec4 sampledDiffuseColor = texture2D(map, vMapUv, -0.35);
+            float farLeaf = smoothstep(15.0, 65.0, distance(cameraPosition, vWorldPos));
+            vec4 sampledDiffuseColor = texture2D(map, vMapUv, mix(-0.35, 0.15, farLeaf));
+            // Compensate for lost alpha coverage as distant leaf clusters average down.
+            sampledDiffuseColor.a = min(1.0, sampledDiffuseColor.a * (1.0 + .10 * farLeaf));
             diffuseColor *= sampledDiffuseColor;
           #endif
           ${isPine ? `
@@ -911,7 +919,7 @@ function grass(scene, campus, mobile, sunDir, sunLight) {
     metalness: 0.0,
     envMapIntensity: 0.06,
   });
-  applyFoliageShader(bladeMat, 'grass', 0.42, 0xcbe868, 1.0);
+  applyFoliageShader(bladeMat, 'grass', 0.42, 0xcbe868, 1.0, radius);
 
   const mesh = new T.InstancedMesh(blades.geometry(), bladeMat, maxBlades);
   mesh.name = 'NearbyGrass';
@@ -928,7 +936,7 @@ function grass(scene, campus, mobile, sunDir, sunLight) {
     envMapIntensity: 0.06,
     alphaTest: 0.34,
   });
-  applyFoliageShader(clumpMat, 'grass', 0.40, 0xcbe868, 0.95);
+  applyFoliageShader(clumpMat, 'grass', 0.40, 0xcbe868, 0.95, radius*.85);
 
   const clumps = new T.InstancedMesh(tufts.geometry(), clumpMat, maxClumps);
   clumps.receiveShadow = true;
@@ -985,6 +993,9 @@ function grass(scene, campus, mobile, sunDir, sunLight) {
     }
     if (isWinter) return;
 
+    // All blades have faded before this height. Skip both uploads and cell generation.
+    mesh.visible = clumps.visible = camera.position.y < radius + 5;
+    if (!mesh.visible) return;
     const x0 = Math.round(camera.position.x), z0 = Math.round(camera.position.z);
     if (previous === x0 * 1024 + z0) return;
     previous = x0 * 1024 + z0;
@@ -998,17 +1009,16 @@ function grass(scene, campus, mobile, sunDir, sunLight) {
         for (const {x,y,z,size,patch,c,s,tuft} of cell(i,j)) {
           const d2 = (x-x0)**2 + (z-z0)**2;
           if (d2 >= radius*radius) continue;
-          const d = Math.sqrt(d2);
-          const h = (0.52 + size * 0.78) * patch * T.MathUtils.smoothstep(radius-d,0,5);
-          // Y-axis rotation and vertical fade without Object3D/quaternion work.
+          const h = (0.52 + size * 0.78) * patch;
+          // Y-axis rotation without Object3D/quaternion work.
           const a = mesh.instanceMatrix.array;
           if (mesh.count >= maxBlades) continue;
           const offset = mesh.count * 16;
           a[offset]=c; a[offset+2]=-s; a[offset+5]=h; a[offset+8]=s; a[offset+10]=c;
           a[offset+12]=x; a[offset+13]=y; a[offset+14]=z;
-          if (tuft && d < radius*.85 && clumps.count < maxClumps) {
+          if (tuft && d2 < (radius*.85)**2 && clumps.count < maxClumps) {
             const b=clumps.instanceMatrix.array, o=clumps.count++ * 16;
-            b[o]=c; b[o+2]=-s; b[o+5]=h*T.MathUtils.smoothstep(radius*.85-d,0,3.5);
+            b[o]=c; b[o+2]=-s; b[o+5]=h;
             b[o+8]=s; b[o+10]=c; b[o+12]=x; b[o+13]=y; b[o+14]=z;
           }
           mesh.setColorAt(mesh.count++, color.setRGB(.76+.28*size,.78+patch*.26,.74));

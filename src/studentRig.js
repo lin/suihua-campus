@@ -29,6 +29,7 @@ export function studentRig(model) {
     sign: i ? -1 : 1,
     sleeve: fold(i ? 'Sleeve001' : 'Sleeve'),
     trouser: fold(i ? 'Track_pants001' : 'Track_pants'),
+    shoulder: joint(side + '_Shoulder'),
     arm: joint(side + '_UpperArm'),
     elbow: joint(side + '_LowerArm'),
     wrist: joint(side + '_Hand'),
@@ -45,8 +46,16 @@ export function studentRig(model) {
   const pelvis = joint('C_Hips');
   const neck = joint('C_Neck');
   let phase = 0, time = 0, climbPhase = 0, impact = 0, fall = 0;
-  return (dt, speed, {run = 0, vertical = 0, airborne, flying, mode, elevation = .6, slope = 0, basketball = null}) => {
-    const blend = 1 - Math.exp(-24 * dt);
+  let glide = 0, flightWeight = 0;
+  return (dt, speed, {run = 0, vertical = 0, airborne, flying, bank = 0, flare = 0, mode, elevation = .6, slope = 0, basketball = null}) => {
+    flightWeight = MathUtils.damp(flightWeight, flying ? 1 : 0, 8, dt);
+    const blend = 1 - Math.exp(-(flying || flightWeight > .1 ? 9 : 24) * dt);
+    glide = MathUtils.damp(glide, flying ? MathUtils.smoothstep(speed, 1, 16) * (1 - flare) : 0, 6, dt);
+    const float = Math.sin(time * 2.8) * (1 - glide) * (1 - flare);
+    const climbRate = MathUtils.clamp(vertical / 10, -1, 1);
+    // Positive yaw turns left. The avatar faces +Z before the mount's half-turn.
+    const turn = flying ? bank * (1 - flare) : 0;
+    const roll = -.50 * turn;
     const climb = mode === 'climb', swing = mode === 'swing', sit = mode === 'sit';
     const ground = !mode && !airborne && !flying;
     const pace = ground ? MathUtils.smoothstep(speed, .08, 3.8) : 0;
@@ -57,7 +66,7 @@ export function studentRig(model) {
     // Store peak descent speed until contact, then absorb it in both legs.
     impact *= Math.exp(-10 * dt);
     if (ground && fall > 2) impact = Math.min(1, fall / 8);
-    fall = airborne && !mode && !flying ? Math.max(fall, -vertical) : 0;
+    fall = flying ? flare * 3.8 : airborne && !mode ? Math.max(fall, -vertical) : 0;
     if (!ground) impact = 0;
     const drop = MathUtils.smoothstep(-vertical, -3, 5);
     const breath = Math.sin(time * 2.5) * (sit ? 0.85 : ground ? 1-pace : 0);
@@ -73,13 +82,13 @@ export function studentRig(model) {
     const bAir = bJump ? Math.sin(MathUtils.clamp((bJumpT - 0.10) / 0.84, 0, 1) * Math.PI) : 0;
     const bLookUp = bGather > 0 ? 0.20 * bGather : bJump ? 0.24 * Math.max(0.4, bAir) : basketball?.mode === 'release' ? 0.18 * basketball.release : 0;
     const dribIdle = bDrib ? (1 - pace) : 0;
-    const bob = sit ? -0.345 + .003*breath
+    const bob = flying ? .038 * float + .05 * glide : sit ? -0.345 + .003*breath
       : bJump ? -0.075 * bJumpDip - 0.065 * bJumpLand
       : pace * ((.032 + .045*run)*Math.cos(phase)**2 - .024)
       + .005*breath - .105*impact - .095*bGather
       - dribIdle * (0.042 + (1 - bDribPump) * 0.026);
     hips.position.y = MathUtils.lerp(hips.position.y, height + bob, sit ? 1 - Math.exp(-14 * dt) : blend);
-    const lean = sit ? -.09 + .018*breath : climb ? .035 : swing ? -.36 : flying ? .55 :
+    const lean = sit ? -.09 + .018*breath : climb ? .035 : swing ? -.36 : flying ? .08 + glide * (.94 - .23 * climbRate) + .024 * float :
       bJump ? -0.07 * bAir + 0.12 * bJumpDip + 0.09 * bJumpLand :
       bGather > 0 ? 0.15 * bGather :
       bDrib ? MathUtils.lerp(0.14 + (1 - bDribPump) * 0.045, pace * (.09 + .21*run + grade*.15), pace) :
@@ -92,12 +101,12 @@ export function studentRig(model) {
     // Counter the raised sternum in the bind pose with a relaxed upper back.
     waist(sit ? .24 : .12 + .58*Math.abs(beat) + .8*impact + .55*Math.abs(lean), 1-Math.exp(-12*dt));
     const relax = sit ? .11 : ground ? .16 - .065*run : 0;
-    chest(relax, 0, blend);
-    pelvis(lean*.38, -.055*beat, blend, -twist*.52);
-    spine(lean*.62, swing ? -.16 : .08*beat, blend, twist*1.45);
-    neck(-relax*.73 - lean*.78 - bLookUp - (climb || swing ? .34 : 0), -.03*beat, blend, -twist*.74);
+    chest(relax, 0, blend, .13*turn);
+    pelvis(lean*(flying ? .78 : .38), roll - .055*beat, blend, -twist*.52);
+    spine(lean*(flying ? .22 : .62), swing ? -.16 : .08*beat + roll*.18, blend, twist*1.45);
+    neck(-relax*.73 - lean*.78 - bLookUp - (climb || swing ? .34 : 0), -.03*beat - roll*.48, blend, -twist*.74 + .32*turn);
 
-    for (const { sign, arm, elbow, wrist, fingers, thigh, knee, foot, sleeve, trouser } of sides) {
+    for (const { sign, shoulder, arm, elbow, wrist, fingers, thigh, knee, foot, sleeve, trouser } of sides) {
       // Opposite limbs lead. Delay the heel lift and the arm return.
       const stride = sign*beat;
       const recovery = pace*Math.max(0, sign*Math.cos(phase-.28));
@@ -137,12 +146,19 @@ export function studentRig(model) {
         spread = gripSide ? 1.46 : .68;
         flexion = gripSide ? .13 : .55;
       } else if (flying) {
-        lift = .08 + sign*.14;
-        bend = .32 - sign*.17;
-        pitch = sign < 0 ? -2.18 : .45;
-        spread = sign < 0 ? 1.4 : .53;
-        flexion = .2;
-        toe = .36;
+        // Relax one knee in hover, trail both feet in cruise and reach for the floor on approach.
+        const hover = (1 - glide) * (1 - flare);
+        lift = (.17 + sign*.018)*glide - (.26 + sign*.19 + .05*float)*hover - .05*flare;
+        bend = (.55 + sign*.22 + .06*float)*hover + (.16 + sign*.025)*glide + .12*flare;
+        open = .055 + .09*hover;
+        toe = .39*hover + .49*glide - .07*flare;
+        // Tuck the inside limbs and let the outer arm follow the arc.
+        const inside = Math.max(0, sign*turn);
+        bend += .51*inside;
+        lift -= .09*inside;
+        pitch = .10 - .16*glide + .035*float;
+        spread = 1.09 - .49*glide - .07*climbRate + .04*float + sign*.13*turn + .13*flare;
+        flexion = .34 - .06*glide + .04*float + .76*inside;
       } else if (airborne) {
         lift = -.48 - sign*(.68-.47*drop);
         bend = .96 + sign*.27 - .44*drop;
@@ -235,7 +251,11 @@ export function studentRig(model) {
       thigh(lift, sign*open, blend);
       knee(bend, 0, blend);
       foot(toe, 0, blend);
-      arm(pitch, -sign*spread, blend);
+      // Settle the collar line, then sweep the upper arms back from the shoulder.
+      const dropShoulder = flying ? .14 + .12*glide + .02*sign*turn : 0;
+      const sweep = flying ? .36*glide + .31*sign*turn : 0;
+      shoulder(0, -sign*dropShoulder, blend, sign*.28*sweep);
+      arm(pitch, -sign*(spread - dropShoulder), blend, sign*.72*sweep);
       const dribbleRight = sign < 0 && basketball?.mode === 'dribble';
       const dribblePump = dribbleRight ? bDribPump : 0;
       elbow(sit ? -sign * .26 : 0, -sign*(sit ? .10 : .09), blend, -sign*flexion);
@@ -253,7 +273,7 @@ export function studentRig(model) {
       } else {
         wrist(sit ? -sign*.52 : sign*.15, sit ? sign*.52 : -sign*.07, blend, sit ? 0 : sign*(.06+reach*.045));
       }
-      const grip = sit ? .22 : dribbleRight ? .68 : climb ? .42 : swing || run > .5 ? 1.75 : 1;
+      const grip = flying ? .48 : sit ? .22 : dribbleRight ? .68 : climb ? .42 : swing || run > .5 ? 1.75 : 1;
       fingers.forEach(([base, middle, tip], i) => {
         if (i === 4) {
           base(0, -sign * .22, blend, sign * .29);

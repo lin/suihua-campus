@@ -43,7 +43,7 @@ def run(browser,profile):
         client.send('Input.dispatchTouchEvent',dict(type='touch'+kind,touchPoints=[dict(x=x,y=y,id=i) for i,(x,y) in enumerate(points)]))
     def capture(name):
         page.screenshot(path=str(out/f'{profile}-{name}.png'),timeout=60000)
-    for name in ['run','rain','court','winter']:
+    for name in ['run','rain','court','dusk']:
         page.evaluate('p=>window.phase=p',name)
         if name=='rain':
             page.evaluate("document.querySelector('[data-weather=precip]').click()")
@@ -52,8 +52,8 @@ def run(browser,profile):
             if touch: page.locator('#m-btn-court').tap()
             else: page.locator('#btn-court').click()
             page.wait_for_timeout(160)
-        if name=='winter':
-            page.evaluate("""document.querySelector('[data-season=winter]').click();
+        if name=='dusk':
+            page.evaluate("""document.querySelector('[data-time-preset=dusk]').click();
               document.querySelector('[data-weather=precip]').click();document.querySelector('#btn-view').click()""")
         if name=='court':
             for _ in range(2):

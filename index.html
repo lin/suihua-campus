@@ -9,22 +9,26 @@
   <body>
     <div id="canvas-container"></div>
 
-    <nav id="weather" aria-label="环境与记忆点">
-      <button id="env-toggle" type="button" aria-expanded="false" aria-pressed="false" aria-controls="env-panel">
-        <span id="env-trigger-text">☀️ 12:30</span>
-        <span class="env-caret" aria-hidden="true">▾</span>
+    <nav id="weather" aria-label="顶部工具栏">
+      <button id="screenshot-btn" type="button" aria-label="高清截屏" title="导出高清渲染图（无按钮、无人物）">
+        <svg class="shot-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
+        <span id="screenshot-label">截屏</span>
       </button>
-      <button id="memory-toggle" aria-pressed="true" hidden>记忆点开</button>
+      <button id="env-toggle" type="button" aria-expanded="false" aria-pressed="false" aria-controls="env-panel" data-time-phase="day">
+        <span class="env-icon" id="env-trigger-icon" aria-hidden="true"></span>
+        <span id="env-trigger-text">12:30</span>
+        <svg class="env-caret" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+      </button>
     </nav>
 
-    <section id="env-panel" aria-label="天气、季节与时间调节" hidden>
+    <section id="env-panel" aria-label="时间调节" hidden>
       <div class="env-section">
         <div class="env-row-head">
           <div class="env-time-display">
+            <span class="env-icon env-panel-icon" id="env-panel-icon" aria-hidden="true"></span>
             <strong id="env-clock">12:30</strong>
-            <span id="env-period-tag" class="env-tag">正午</span>
           </div>
-          <button id="env-play" class="env-mini-btn" type="button" aria-pressed="false">▶ 流动</button>
+          <span id="env-period-tag" class="env-tag">正午</span>
         </div>
         <div class="env-slider-wrap">
           <input id="env-time-slider" type="range" min="0" max="1439" step="1" value="750" aria-label="24小时时间调节（分钟）" />
@@ -32,34 +36,8 @@
             <span>00:00</span><span>06:00</span><span>12:00</span><span>18:00</span><span>24:00</span>
           </div>
         </div>
-        <div class="env-presets">
-          <button type="button" data-time-preset="dawn" data-minutes="390">清晨 06:30</button>
-          <button type="button" data-time-preset="noon" data-minutes="750" aria-pressed="true">正午 12:30</button>
-          <button type="button" data-time-preset="dusk" data-minutes="1085">黄昏 18:05</button>
-          <button type="button" data-time-preset="night" data-minutes="1230">晚自习 20:30</button>
-        </div>
-      </div>
-
-      <div class="env-divider"></div>
-
-      <div class="env-section">
-        <span class="env-label">季节</span>
-        <div class="env-segment" role="group" aria-label="季节切换">
-          <button type="button" data-season="summer" aria-pressed="true">🌿 夏日</button>
-          <button type="button" data-season="winter" aria-pressed="false">❄️ 冬日雪景</button>
-        </div>
-      </div>
-
-      <div class="env-section">
-        <span class="env-label">天气</span>
-        <div class="env-segment" role="group" aria-label="天气切换">
-          <button type="button" data-weather="clear" aria-pressed="true">☀️ 晴天</button>
-          <button type="button" data-weather="overcast" aria-pressed="false">☁️ 阴天</button>
-          <button type="button" data-weather="precip" aria-pressed="false">🌧️ 雨天</button>
-        </div>
       </div>
     </section>
-    <button id="memory" hidden></button>
     <button id="seat-prompt" type="button" hidden></button>
     <button id="bball-prompt" type="button" hidden></button>
 
@@ -85,71 +63,24 @@
     </div>
     <div id="bball-toast" hidden role="status" aria-live="polite"></div>
 
-    <dialog id="memory-dialog" aria-label="校园记忆百科">
-      <article class="codex-card">
-        <header class="codex-header">
-          <div class="codex-title-group">
-            <span id="codex-category" class="codex-badge">校园记忆</span>
-            <h2 id="codex-title"></h2>
-            <p id="codex-subtitle" class="codex-subtitle"></p>
-          </div>
-          <div class="codex-header-actions">
-            <button id="codex-edit" class="codex-btn-ghost" type="button" hidden>编辑</button>
-            <button id="codex-close-x" class="codex-close-btn" type="button" aria-label="关闭">✕</button>
-          </div>
-        </header>
-        <div class="codex-body" id="codex-body">
-          <div class="codex-media" id="codex-media">
-            <div class="codex-photo-stage">
-              <img id="codex-photo" alt="" />
-              <button id="codex-prev" class="codex-nav-btn codex-nav-prev" type="button" aria-label="上一张" hidden>‹</button>
-              <button id="codex-next" class="codex-nav-btn codex-nav-next" type="button" aria-label="下一张" hidden>›</button>
-              <span id="codex-counter" class="codex-counter" hidden></span>
-            </div>
-            <p id="codex-caption" class="codex-caption" hidden></p>
-            <div id="codex-thumbs" class="codex-thumbs" hidden></div>
-          </div>
-          <div class="codex-article" id="codex-article">
-            <div id="codex-description" class="codex-description"></div>
-          </div>
-        </div>
-        <footer class="codex-footer">
-          <button id="compare" class="codex-btn-primary" type="button" hidden>看同角度 3D</button>
-          <button id="back" class="codex-btn-secondary" type="button">返回漫步</button>
-        </footer>
-      </article>
-      <div id="codex-compare-bar" class="codex-compare-bar" hidden>
-        <strong id="codex-compare-title"></strong>
-        <button id="codex-compare-return" class="codex-btn-primary" type="button">返回百科卡片</button>
-        <button id="codex-compare-close" class="codex-btn-secondary" type="button">退出</button>
-      </div>
-    </dialog>
-
     <!-- Desktop Frosted HUD (Hidden on Portrait / Mobile) -->
     <div id="hud">
       <div class="hud-header">
-        <span class="hud-dot"></span>
-        <span class="hud-title">绥化一中 3D 漫步</span>
-        <span id="view-badge" class="hud-badge">第三人称</span>
-        <span id="fly-badge" class="hud-badge" style="display:none;background:#dbeafe;color:#1d4ed8;">飞行中</span>
+        <span class="hud-title">绥化一中<span class="hud-title-sep" aria-hidden="true">·</span><span class="hud-title-sub">2006年仲夏</span></span>
       </div>
-      <details class="key-help"><summary>操作说明</summary><div class="hud-keys">
-        <span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> 移动</span>
-        <span><kbd>Shift</kbd> 加速</span>
-        <span><kbd>Space</kbd> 跳跃<span data-flight>/上升</span></span>
-        <span>按住 <kbd>G</kbd> 贴墙攀爬 / 向前摆荡</span>
-        <span data-flight><kbd>F</kbd> 飞行模式</span>
-        <span data-flight><kbd>C</kbd>/<kbd>Q</kbd> 下降</span>
-        <span><kbd>E</kbd> 坐长椅 / 捡球</span>
-        <span><kbd>B</kbd> 拍篮球 · 按住 <kbd>J</kbd>/右键投篮</span>
-        <span><kbd>V</kbd> 视角</span>
-      </div>
-      </details>
-      <div class="hud-actions">
-        <button id="btn-court" class="hud-btn" type="button">🏀 篮球场</button>
-        <button id="btn-fly" class="hud-btn" type="button">飞行 (F)</button>
-        <button id="btn-view" class="hud-btn" type="button">视角 (V)</button>
-        <button id="btn-reset" class="hud-btn hud-btn-primary" type="button">重置 (R)</button>
+      <div class="hud-keys" aria-label="键盘操作">
+        <div class="hud-keys-row">
+          <span class="hud-key-item"><span class="kbd-group"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>移动</span></span>
+          <span class="hud-key-item"><kbd>Shift</kbd><span>加速</span></span>
+          <span class="hud-key-item"><kbd>Space</kbd><span id="space-action">跳跃</span></span>
+        </div>
+        <div class="hud-keys-row">
+          <span class="hud-key-item">按<kbd>F</kbd><span id="flight-action">飞行</span></span>
+          <span class="hud-key-item" id="descend-key" style="display:none"><kbd>C</kbd><span>下降</span></span>
+          <span class="hud-key-item" id="grip-key"><kbd>G</kbd><span>爬墙 / 摆荡</span></span>
+          <span class="hud-key-item"><kbd>V</kbd><span>视角</span></span>
+          <span class="hud-key-item"><kbd>R</kbd><span>重置</span></span>
+        </div>
       </div>
     </div>
 

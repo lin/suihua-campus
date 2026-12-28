@@ -30,9 +30,72 @@ function wheelShadows(scene,geometry) {
   scene.add(shade);
 }
 
+// Recover the 64 × 24 cloth grid after Draco vertex reordering. The blue
+// flags use a cropped UV rectangle. Keep every point on the hoist fixed.
+function flyingFlag(geometry,material) {
+  const {position:p,uv}=geometry.attributes;
+  const school=material.name==='Flag195_School';
+  const width=school ? 1.6 : 1.92;
+  const grid=new Uint16Array(65*25);
+  for(let i=0;i<p.count;i++){
+    const u=school ? (uv.getX(i)-.065)/.87 : uv.getX(i);
+    const v=school ? (.965-uv.getY(i))/.85 : 1-uv.getY(i);
+    grid[Math.round(v*24)*65+Math.round(u*64)]=i;
+  }
+  const seed=p.getZ(grid[0])*.39;
+  material.side=T.DoubleSide;
+  material.roughness=.83;
+  material.emissiveMap=material.map;
+  material.emissive.setRGB(.13,.13,.13);
+  // A folded hem and fine ribbing in the yarn catch grazing light.
+  material.onBeforeCompile=shader=>{
+    shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
+      #include <map_fragment>
+      vec2 clothUV=${school?'(vMapUv-vec2(.065,.035))/vec2(.87,.85)':'vMapUv'};
+      vec2 edge=min(clothUV,1.-clothUV)*vec2(1.5,1.);
+      float border=min(edge.x,edge.y);
+      float aa=max(fwidth(border),.0003);
+      float seam=1.-smoothstep(.0006,.0006+aa,abs(border-.012));
+      float yarn=sin(clothUV.x*3700.)*sin(clothUV.y*2466.);
+      diffuseColor.rgb*=1.-.12*seam*(1.-smoothstep(.003,.015,aa))
+        +.035*yarn*(1.-smoothstep(.0004,.0012,fwidth(clothUV.y)));
+    `);
+  };
+  material.customProgramCacheKey=()=>material.name;
+  p.setUsage(T.DynamicDrawUsage);
+  geometry.computeBoundingSphere();
+  geometry.boundingSphere.radius+=.5;
+  return t=>{
+    const gust=.84+.14*Math.sin(t*1.4+seed)+.08*Math.sin(t*.73);
+    for(let j=0;j<=24;j++){
+      const v=j/24, start=grid[j*65];
+      const x=p.getX(start), y=p.getY(start), z=p.getZ(start);
+      let length=0, last=0, drop=0;
+      for(let k=1;k<=64;k++){
+        const u=k/64;
+        const a=9*u-3.8*t+seed+.89*v+.45*Math.sin(4*u-t*2+v);
+        // Shallow diagonal creases fan out from the taut sleeve.
+        const crease=.011*Math.sin(23*v-10*u+.8*Math.sin(a))*
+          Math.sin(Math.PI*u)*(1-u);
+        const dx=width*crease+width*u*gust*(.085*Math.sin(a)+.016*Math.sin(2*a+3*v-t)
+          +.006*u*Math.sin(3.5*a-2*v+t));
+        const dy=width*u*(.026*Math.sin(a+.75)-(.145-.063*gust)*Math.sqrt(u));
+        // Integrate along each row to limit stretch as waves travel outward.
+        length+=Math.sqrt(Math.max(.00001,(width/64)**2-(dx-last)**2-(dy-drop)**2));
+        p.setXYZ(grid[j*65+k],x+dx,y+dy,z-length);
+        last=dx;
+        drop=dy;
+      }
+    }
+    p.needsUpdate=true;
+    geometry.computeVertexNormals();
+  };
+}
+
 // The stone and grates are in the GLB. Spray is visual only, outside the Octree.
 export function photoDetails(scene,campus) {
   const time={value:0};
+  const flags=[];
   const {cx,cy}=layout.sculpture_plaza;
   campus.traverse(({material:m,geometry})=>{
     if(!m) return;
@@ -91,16 +154,8 @@ export function photoDetails(scene,campus) {
       // Replaced by smooth animated volumetric water-jet ribbons + multi-layer spray below
       m.visible=false;
     }
-    if(/^Mat_(SchoolFlag|RedFlag|GreenFlag|Stars)09$/.test(m.name)){
-      m.side=T.DoubleSide;
-      m.onBeforeCompile=shader=>{
-        shader.uniforms.wind=time;
-        shader.vertexShader='uniform float wind;\n'+shader.vertexShader.replace(
-          '#include <begin_vertex>', `#include <begin_vertex>
-          float s=mod(-position.z-${(layout.main_teaching_building.cy-6).toFixed(4)},3.);
-          transformed.x+=s*(.082*sin(5.*s-wind*3.1+position.y*.6)+.038*sin(10.*s-wind*4.6));
-          transformed.y+=.043*s*sin(6.*s-wind*3.3);`);
-      };
+    if(/^Flag195_(School|National)$/.test(m.name)){
+      flags.push(flyingFlag(geometry,m));
     }
   });
 
@@ -111,6 +166,7 @@ export function photoDetails(scene,campus) {
   //   3. Soft sunlit water-mist halo
   //   4. Lively bouncing splash crowns at each jet's landing spot
   // -------------------------------------------------------------------------
+  const uSprayFade = {value: 1};
   const fountainGroup=new T.Group();
   fountainGroup.position.set(cx,0,-cy);
   scene.add(fountainGroup);
@@ -145,7 +201,7 @@ export function photoDetails(scene,campus) {
   ribbonGeo.setIndex(rIdx);
   ribbonGeo.boundingSphere=new T.Sphere(new T.Vector3(0,1.2,0),11);
   const ribbonMat=new T.ShaderMaterial({
-    uniforms:{time, uEvening: envUniforms.uEvening},
+    uniforms:{time, uSprayFade, uEvening: envUniforms.uEvening},
     transparent:true,
     depthWrite:false,
     side:T.DoubleSide,
@@ -181,6 +237,7 @@ export function photoDetails(scene,campus) {
       }`,
     fragmentShader:`
       uniform float time;
+      uniform float uSprayFade;
       uniform float uEvening;
       varying vec2 vUv;
       varying float vAngle;
@@ -204,7 +261,7 @@ export function photoDetails(scene,campus) {
         float sparkle=pow(froth,4.5)*(1.1+1.8*vSpec);
         vec3 waterCol=mix(vec3(.78,.90,.98),vec3(1.,1.,1.),clamp(.35+froth*.45+sparkle*.6,0.,1.));
         vec3 nightMul=mix(vec3(1.),vec3(.24,.23,.22),uEvening);
-        float alpha=clamp(streamMask*ends*(.46+.30*froth+.35*sparkle),0.,.78)*mix(1.,.65,uEvening);
+        float alpha=uSprayFade*clamp(streamMask*ends*(.46+.30*froth+.35*sparkle),0.,.78)*mix(1.,.65,uEvening);
         if(alpha<.015) discard;
         gl_FragColor=vec4(waterCol*nightMul,alpha);
       }`
@@ -227,7 +284,7 @@ export function photoDetails(scene,campus) {
   dropGeo.setAttribute('aDrop',new T.BufferAttribute(dropData,4));
   dropGeo.boundingSphere=new T.Sphere(new T.Vector3(0,1.2,0),11);
   const drops=new T.Points(dropGeo,new T.ShaderMaterial({
-    uniforms:{time, uEvening: envUniforms.uEvening},transparent:true,depthWrite:false,
+    uniforms:{time, uSprayFade, uEvening: envUniforms.uEvening},transparent:true,depthWrite:false,
     vertexShader:`
       uniform float time;
       attribute vec4 aDrop;
@@ -250,6 +307,7 @@ export function photoDetails(scene,campus) {
         vAlpha=(.34+.42*abs(s2)+.30*glint)*smoothstep(0.,.08,t)*(1.-smoothstep(.90,1.,t));
       }`,
     fragmentShader:`
+      uniform float uSprayFade;
       uniform float uEvening;
       varying float vAlpha;
       varying float vGlint;
@@ -257,7 +315,7 @@ export function photoDetails(scene,campus) {
         float d=length(gl_PointCoord-.5);
         float soft=1.-smoothstep(.12,.5,d);
         vec3 col=mix(vec3(.86,.95,1.),vec3(1.,1.,1.),.45+.55*vGlint)*mix(vec3(1.),vec3(.25,.24,.23),uEvening);
-        gl_FragColor=vec4(col,vAlpha*soft*mix(1.,.62,uEvening));
+        gl_FragColor=vec4(col,uSprayFade*vAlpha*soft*mix(1.,.62,uEvening));
       }`
   }));
   fountainGroup.add(drops);
@@ -276,7 +334,7 @@ export function photoDetails(scene,campus) {
   mistGeo.setAttribute('aMist',new T.BufferAttribute(mistData,4));
   mistGeo.boundingSphere=new T.Sphere(new T.Vector3(0,1.2,0),11);
   const mist=new T.Points(mistGeo,new T.ShaderMaterial({
-    uniforms:{time, uEvening: envUniforms.uEvening},transparent:true,depthWrite:false,
+    uniforms:{time, uSprayFade, uEvening: envUniforms.uEvening},transparent:true,depthWrite:false,
     vertexShader:`
       uniform float time;
       attribute vec4 aMist;
@@ -294,11 +352,12 @@ export function photoDetails(scene,campus) {
         vAlpha=.095*smoothstep(.15,.55,t)*(1.-smoothstep(.75,1.,t));
       }`,
     fragmentShader:`
+      uniform float uSprayFade;
       uniform float uEvening;
       varying float vAlpha;
       void main(){
         float d=length(gl_PointCoord-.5)*2.;
-        float a=exp(-d*d*3.2)*vAlpha*mix(1.,.45,uEvening);
+        float a=uSprayFade*exp(-d*d*3.2)*vAlpha*mix(1.,.45,uEvening);
         if(a<.004) discard;
         gl_FragColor=vec4(vec3(.92,.97,1.)*mix(vec3(1.),vec3(.22,.22,.24),uEvening),a);
       }`
@@ -319,7 +378,7 @@ export function photoDetails(scene,campus) {
   splashGeo.setAttribute('aSplash',new T.BufferAttribute(splashData,4));
   splashGeo.boundingSphere=new T.Sphere(new T.Vector3(0,.5,0),11);
   const splashes=new T.Points(splashGeo,new T.ShaderMaterial({
-    uniforms:{time, uEvening: envUniforms.uEvening},transparent:true,depthWrite:false,
+    uniforms:{time, uSprayFade, uEvening: envUniforms.uEvening},transparent:true,depthWrite:false,
     vertexShader:`
       uniform float time;
       attribute vec4 aSplash;
@@ -337,12 +396,13 @@ export function photoDetails(scene,campus) {
         vAlpha=(.58+.32*spd)*smoothstep(0.,.12,t)*(1.-smoothstep(.68,1.,t));
       }`,
     fragmentShader:`
+      uniform float uSprayFade;
       uniform float uEvening;
       varying float vAlpha;
       void main(){
         float d=length(gl_PointCoord-.5);
         float soft=1.-smoothstep(.1,.5,d);
-        gl_FragColor=vec4(vec3(.95,.98,1.)*mix(vec3(1.),vec3(.24,.23,.22),uEvening),vAlpha*soft*mix(1.,.60,uEvening));
+        gl_FragColor=vec4(vec3(.95,.98,1.)*mix(vec3(1.),vec3(.24,.23,.22),uEvening),uSprayFade*vAlpha*soft*mix(1.,.60,uEvening));
       }`
   }));
   fountainGroup.add(splashes);
@@ -350,6 +410,12 @@ export function photoDetails(scene,campus) {
   return (dt,camera)=>{
     time.value+=dt;
     waterTime.value=time.value;
-    fountainGroup.visible=envUniforms.uSnow.value<0.5 && camera.position.distanceToSquared(fountainGroup.position)<72*72;
+    if(Math.hypot(camera.position.x-141,camera.position.z+40.95)<95){
+      for(const update of flags) update(time.value);
+    }
+    const distance = camera.position.distanceTo(fountainGroup.position);
+    const height = T.MathUtils.smoothstep(camera.position.y, 4, 55);
+    uSprayFade.value = 1 - T.MathUtils.smoothstep(distance, 52 + 18*height, 78 + 28*height);
+    fountainGroup.visible = envUniforms.uSnow.value < .5 && uSprayFade.value > 0;
   };
 }

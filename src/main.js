@@ -1,3 +1,6 @@
+import { constrainParking } from './squareParking.js';
+import { campusShadows } from './campusShadows.js';
+import bins from './data/bins174.json';
 import { cinematic } from './cinematic.js';
 import { gateClock } from './gateClock.js';
 import { benches } from './benches.js';
@@ -322,9 +325,12 @@ let cameraYaw = SPAWN_YAW;
 let cameraPitch = 0.22; // slight downward look in 3rd-person
 let characterYaw = SPAWN_YAW;
 let isFirstPerson = false;
-const flightEnabled = false;
 let isFlying = false;
-let lastSpaceTapTime = 0;
+let landing = false;
+let liftTime = 0;
+let flightCamera = 0;
+let flightBank = 0;
+let clearance = Infinity;
 let walkCycle = 0;
 
 // Optional Custom Rigged Cartoon/Anime Avatar Loader (/student.glb)
@@ -431,7 +437,7 @@ gltfLoader.loadAsync(`${BASE}student.glb`).then(mountAvatar).catch(error => {
 });
 
 // Only feed the lightweight merged Terrain & SolidStructure meshes into Octree (<6k tris -> <150ms even on mobile!)
-const COLLIDER_MESH_PATTERN = /Campus_Terrain|Campus_SolidStructure/i;
+const COLLIDER_MESH_PATTERN = /Campus_Terrain|Campus_SolidStructure|Props_SoccerGoal_/i;
 
 gltfLoader.load(
   `${BASE}campus.glb?v=${Date.now()}`,
@@ -456,7 +462,8 @@ gltfLoader.load(
           child.material.map.anisotropy = isMobileDevice ? 2 : 4;
         }
         const checkName = `${child.name} ${child.parent?.name || ""}`;
-        if (COLLIDER_MESH_PATTERN.test(checkName)) {
+        // The narrow steel shafts are separate from the collidable granite bases.
+        if (COLLIDER_MESH_PATTERN.test(checkName) || child.material?.name === 'Flag195_Brushed') {
           const clone = child.clone();
           child.updateWorldMatrix(true, false);
           clone.matrixAutoUpdate = false;
@@ -477,6 +484,20 @@ gltfLoader.load(
     setTimeout(async () => {
       try {
         if (colliderCount > 0) {
+          // Thresholds live only in the physics group. Coordinates use Blender XY.
+          // Keep the open leaves, landings and exterior walkways accessible.
+          const thresholds = [
+            // x, y, width in X, depth in Y, bottom, top
+            [-168.25, 65.43, 1.50, .14, 1.60, 4.52], // 连廊西入口
+            [-177.5625, 131.07, 4.61, .14, 1.60, 4.62], // 热水房
+            ...[90.333, 104.333].map(y => [-185.07, y, .14, 1.90, 2.40, 4.65]), // 高一寝室旁
+            ...[134.42, 153.6].map(x => [x, 151.48, 2.04, .14, -.40, 1.96]), // 操场旁
+          ];
+          for (const [x,y,w,d,bottom,top] of thresholds) {
+            const stop = new THREE.Mesh(new THREE.BoxGeometry(w, top-bottom, d));
+            stop.position.set(x, (bottom+top)/2, -y);
+            collisionGroup.add(stop);
+          }
           worldOctree.fromGraphNode(collisionGroup);
         } else {
           worldOctree.fromGraphNode(campus);
@@ -486,6 +507,7 @@ gltfLoader.load(
         const plants = vegetation(scene,campus,isMobileDevice,shadeRoots,sunDir,sunLight);
         updateGrass = plants.update;
         await plants.ready;
+        updateShadows(0, student.root.position, sunDir, true, setupLights.state.playing);
         await renderFrame.warm?.();
         worldReady = true;
         setDownloadProgress(100);
@@ -525,8 +547,147 @@ gltfLoader.load(
 const keyStates = {};
 let campusRoot = null;
 const setupLights = lighting(scene,sunLight,sunDir,hemiLight,ambientLight,isMobileDevice,hdr);
+const updateShadows = campusShadows(scene, sunLight, isMobileDevice, [student.root, bball.ball]);
 const renderFrame = cinematic(renderer,scene,camera,[student.root,bball.ball],isMobileDevice,hdr);
 const album = memories(scene,camera,student.root);
+
+// ---------------------------------------------------------------------------
+// High-Resolution Clean Screenshot Export (No UI, No Character)
+// ---------------------------------------------------------------------------
+const screenshotBtn = document.getElementById("screenshot-btn");
+const screenshotLabel = document.getElementById("screenshot-label");
+let screenshotBusy = false;
+let screenshotResetTimer = null;
+
+function buildScreenshotFilename() {
+  const clockText = (document.getElementById("env-trigger-text")?.textContent || "12:30")
+    .trim()
+    .replace(":", "");
+  const now = new Date();
+  const pad = (n) => String(n).padStart(2, "0");
+  const stamp = `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+  return `suihua-yizhong-${clockText}-${stamp}.png`;
+}
+
+function captureCleanHighResScreenshot() {
+  if (screenshotBusy) return;
+  screenshotBusy = true;
+  if (screenshotResetTimer) {
+    clearTimeout(screenshotResetTimer);
+    screenshotResetTimer = null;
+  }
+  if (screenshotBtn) {
+    screenshotBtn.disabled = true;
+    screenshotBtn.dataset.state = "busy";
+  }
+  if (screenshotLabel) screenshotLabel.textContent = "导出中…";
+
+  requestAnimationFrame(() => {
+    const prevPixelRatio = renderer.getPixelRatio();
+    const prevSize = new THREE.Vector2();
+    renderer.getSize(prevSize);
+    const prevStudentVisible = student.root.visible;
+    const hideBall = Boolean(bball.holding && bball.ball);
+    const prevBallVisible = bball.ball ? bball.ball.visible : true;
+
+    const vw = Math.max(1, window.innerWidth);
+    const vh = Math.max(1, window.innerHeight);
+    const maxDim = Math.min(isMobileDevice ? 2560 : 3840, renderer.capabilities.maxTextureSize || 4096);
+    const maxExportPixels = isMobileDevice ? 2560 * 1440 : 3840 * 2160;
+    const longEdge = Math.max(vw, vh, 1);
+    const exportScale = Math.min(maxDim / longEdge, Math.sqrt(maxExportPixels / Math.max(1, vw * vh)));
+    const targetW = Math.max(1, Math.round(vw * exportScale));
+    const targetH = Math.max(1, Math.round(vh * exportScale));
+
+    let outCanvas = null;
+    try {
+      student.root.visible = false;
+      if (hideBall) bball.ball.visible = false;
+
+      renderer.setPixelRatio(1);
+      renderer.setSize(targetW, targetH, false);
+      renderFrame(targetW * targetH);
+
+      outCanvas = document.createElement("canvas");
+      outCanvas.width = targetW;
+      outCanvas.height = targetH;
+      const ctx = outCanvas.getContext("2d");
+      if (!ctx) throw new Error("2D canvas context unavailable");
+      ctx.drawImage(renderer.domElement, 0, 0, targetW, targetH);
+    } catch (err) {
+      console.error("High-res screenshot capture failed:", err);
+      outCanvas = null;
+    } finally {
+      student.root.visible = prevStudentVisible;
+      if (hideBall && bball.ball) bball.ball.visible = prevBallVisible;
+      renderer.setPixelRatio(prevPixelRatio);
+      renderer.setSize(prevSize.x, prevSize.y, false);
+      renderFrame();
+    }
+
+    const finishUi = (ok) => {
+      screenshotBusy = false;
+      if (screenshotBtn) {
+        screenshotBtn.disabled = false;
+        screenshotBtn.dataset.state = ok ? "done" : "";
+      }
+      if (screenshotLabel) screenshotLabel.textContent = ok ? "已保存" : "截屏";
+      if (ok) {
+        screenshotResetTimer = setTimeout(() => {
+          if (screenshotBtn) screenshotBtn.dataset.state = "";
+          if (screenshotLabel) screenshotLabel.textContent = "截屏";
+          screenshotResetTimer = null;
+        }, 1600);
+      }
+    };
+
+    if (!outCanvas) {
+      finishUi(false);
+      return;
+    }
+
+    const filename = buildScreenshotFilename();
+    const triggerDownload = (href, revoke) => {
+      const a = document.createElement("a");
+      a.href = href;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      if (revoke) setTimeout(() => URL.revokeObjectURL(href), 1500);
+    };
+
+    if (outCanvas.toBlob) {
+      outCanvas.toBlob((blob) => {
+        if (blob) {
+          triggerDownload(URL.createObjectURL(blob), true);
+          finishUi(true);
+        } else {
+          try {
+            triggerDownload(outCanvas.toDataURL("image/png"), false);
+            finishUi(true);
+          } catch (err) {
+            console.error("Screenshot dataURL fallback failed:", err);
+            finishUi(false);
+          }
+        }
+      }, "image/png");
+    } else {
+      try {
+        triggerDownload(outCanvas.toDataURL("image/png"), false);
+        finishUi(true);
+      } catch (err) {
+        console.error("Screenshot dataURL export failed:", err);
+        finishUi(false);
+      }
+    }
+  });
+}
+
+screenshotBtn?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  captureCleanHighResScreenshot();
+});
 let memoryEditor = null;
 if (import.meta.env.DEV && MEMORIES_ENABLED) {
   import('./memoryEditor.js').then(({ initMemoryEditor }) => {
@@ -651,25 +812,40 @@ function toggleFlightMode(forceState) {
   parkour.reset();
   if (seatController.sitting) standUpFromBench();
   holdGrip(false);
-  isFlying = flightEnabled && (typeof forceState === "boolean" ? forceState : !isFlying);
-  grip.style.display = isFlying ? "none" : "";
-  if (isFlying) {
+  // Explicit state changes are teleports or contact. F toggles a guided descent.
+  if (typeof forceState === "boolean") {
+    isFlying = forceState;
+    landing = false;
+    liftTime = 0;
+  } else if (isFlying) {
+    landing = !landing;
+    liftTime = 0;
+  } else {
+    isFlying = true;
+    liftTime = playerOnFloor ? .62 : 0;
     playerOnFloor = false;
-    playerVelocity.y = Math.max(playerVelocity.y, 4.5); // gentle liftoff boost!
+    bball.cancelIfBlocked(feetPosVec, characterYaw);
   }
-  flyBadge.style.display = isFlying ? "inline-flex" : "none";
-  btnFly.textContent = isFlying ? "降落 (F)" : "飞行 (F)";
+  grip.style.display = isFlying ? "none" : "";
+  const action = landing ? "悬停" : isFlying ? "降落" : "飞行";
+  document.getElementById("flight-action").textContent = action;
+  document.getElementById("space-action").textContent = isFlying ? "上升" : "跳跃";
+  document.getElementById("grip-key").style.display = isFlying ? "none" : "";
+  document.getElementById("descend-key").style.display = isFlying ? "" : "none";
+  if (flyBadge) flyBadge.style.display = isFlying ? "inline-flex" : "none";
+  if (btnFly) btnFly.textContent = action + " (F)";
   if (mobileFlyBadge) mobileFlyBadge.style.display = isFlying ? "inline-flex" : "none";
   if (mBtnFly) mBtnFly.classList.toggle("active-flight", isFlying);
-  if (mFlyLabel) mFlyLabel.textContent = isFlying ? "降落" : "飞行";
+  if (mFlyLabel) mFlyLabel.textContent = action;
   if (mJumpLabel) mJumpLabel.textContent = isFlying ? "上升" : "跳跃";
+  if (!isFlying) touchState.downHeld = false;
   if (mBtnDown) mBtnDown.style.display = isFlying ? "flex" : "none";
 }
 
 function toggleCameraMode() {
   isFirstPerson = !isFirstPerson;
   student.root.visible = !isFirstPerson;
-  viewBadge.textContent = isFirstPerson ? "第一人称" : "第三人称";
+  if (viewBadge) viewBadge.textContent = isFirstPerson ? "第一人称" : "第三人称";
   if (mBtnView) mBtnView.textContent = isFirstPerson ? "第三人称" : "第一人称";
   cameraPitch = THREE.MathUtils.clamp(cameraPitch, isFirstPerson ? -1.1 : -0.35, 1.15);
 }
@@ -713,24 +889,26 @@ function resetPlayer() {
   characterYaw = SPAWN_YAW;
 }
 
-if (!flightEnabled) {
-  document.querySelectorAll('[data-flight], #btn-fly, #m-btn-fly').forEach(el => el.style.display = 'none');
+if (btnFly) {
+  btnFly.addEventListener("click", (e) => {
+    e.stopPropagation();
+    toggleFlightMode();
+  });
 }
 
-btnFly.addEventListener("click", (e) => {
-  e.stopPropagation();
-  toggleFlightMode();
-});
+if (btnView) {
+  btnView.addEventListener("click", (e) => {
+    e.stopPropagation();
+    toggleCameraMode();
+  });
+}
 
-btnView.addEventListener("click", (e) => {
-  e.stopPropagation();
-  toggleCameraMode();
-});
-
-btnReset.addEventListener("click", (e) => {
-  e.stopPropagation();
-  resetPlayer();
-});
+if (btnReset) {
+  btnReset.addEventListener("click", (e) => {
+    e.stopPropagation();
+    resetPlayer();
+  });
+}
 
 // Mobile Topbar & Action Cluster Listeners (multi-touch safe)
 if (mBtnView) {
@@ -872,7 +1050,7 @@ renderer.domElement.addEventListener("pointercancel", releaseTouchLook);
 renderer.domElement.addEventListener("lostpointercapture", releaseTouchLook);
 
 window.addEventListener("keydown", (e) => {
-  if (album.dialog.open) return;
+  if (album.dialog?.open) return;
   if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
   if (e.code === 'KeyE') {
     if (seatController.sitting) { standUpFromBench(); return; }
@@ -898,21 +1076,10 @@ window.addEventListener("keydown", (e) => {
   }
   const wasDown = Boolean(keyStates[e.code]);
   keyStates[e.code] = true;
-  if (flightEnabled && e.code === "KeyF" && !wasDown) toggleFlightMode();
+  if (e.code === "KeyF" && !wasDown && !e.repeat) toggleFlightMode();
   if (e.code === "KeyV" && !wasDown) toggleCameraMode();
   if (e.code === "KeyR" && !wasDown) resetPlayer();
-  if (e.code === "Space") {
-    e.preventDefault();
-    if (flightEnabled && !wasDown) {
-      const now = performance.now();
-      if (now - lastSpaceTapTime < 280) {
-        toggleFlightMode();
-        lastSpaceTapTime = 0;
-      } else {
-        lastSpaceTapTime = now;
-      }
-    }
-  }
+  if (e.code === "Space") e.preventDefault();
 });
 
 window.addEventListener("keyup", (e) => {
@@ -960,7 +1127,7 @@ window.addEventListener("mouseup", (e) => {
       e.target === renderer.domElement &&
       !memoryEditor?.isPicking?.() &&
       document.pointerLockElement !== renderer.domElement &&
-      !album.dialog.open
+      !album.dialog?.open
     ) {
       const rect = renderer.domElement.getBoundingClientRect();
       markerClickNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
@@ -1051,24 +1218,34 @@ function handleControls(dt) {
   }
 
   if (isFlying) {
-    const flySpeed = isRunning ? FLY_FAST_SPEED : FLY_SPEED;
-    if (isMoving) {
-      moveDir.normalize();
-      playerVelocity.x = THREE.MathUtils.lerp(playerVelocity.x, moveDir.x * flySpeed, Math.min(1, 10 * dt));
-      playerVelocity.z = THREE.MathUtils.lerp(playerVelocity.z, moveDir.z * flySpeed, Math.min(1, 10 * dt));
-      const desiredYaw = Math.atan2(-moveDir.x, -moveDir.z);
-      characterYaw = lerpAngle(characterYaw, desiredYaw, Math.min(1, 12 * dt));
-    } else {
-      const damping = Math.exp(-7 * dt);
-      playerVelocity.x *= damping;
-      playerVelocity.z *= damping;
+    const flySpeed = landing ? WALK_SPEED : isRunning ? FLY_FAST_SPEED : FLY_SPEED;
+    if (isMoving) moveDir.normalize();
+    const response = isMoving ? 4.6 : 6;
+    playerVelocity.x = THREE.MathUtils.damp(playerVelocity.x, moveDir.x * flySpeed, response, dt);
+    playerVelocity.z = THREE.MathUtils.damp(playerVelocity.z, moveDir.z * flySpeed, response, dt);
+    const speed = Math.hypot(playerVelocity.x, playerVelocity.z);
+    let turn = 0;
+    if (speed > .5) {
+      const yaw = Math.atan2(-playerVelocity.x, -playerVelocity.z);
+      // Include steering intent while momentum is still catching up.
+      const steering = isMoving ? Math.sin(Math.atan2(-moveDir.x, -moveDir.z) - characterYaw) : 0;
+      turn = THREE.MathUtils.clamp(steering + 1.6 * Math.sin(yaw - characterYaw), -1, 1)
+        * Math.min(1, speed / 7);
+      characterYaw = lerpAngle(characterYaw, yaw, 1 - Math.exp(-8 * dt));
     }
+    flightBank = THREE.MathUtils.damp(flightBank, turn, 6, dt);
 
-    let vertInput = 0;
-    if (keyStates["Space"] || keyStates["KeyE"] || touchState.jumpHeld) vertInput += 1;
-    if (keyStates["KeyC"] || keyStates["KeyQ"] || keyStates["ControlLeft"] || keyStates["ControlRight"] || touchState.downHeld) vertInput -= 1;
-    const vertSpeed = isRunning ? FLY_VERT_SPEED * 1.6 : FLY_VERT_SPEED;
-    playerVelocity.y = THREE.MathUtils.lerp(playerVelocity.y, vertInput * vertSpeed, Math.min(1, 10 * dt));
+    const up = keyStates.Space || touchState.jumpHeld;
+    const down = keyStates.KeyC || keyStates.KeyQ || touchState.downHeld;
+    if (up && landing) toggleFlightMode();
+    if (up || down) liftTime = 0;
+    liftTime = Math.max(0, liftTime - dt);
+    const rise = FLY_VERT_SPEED * (isRunning ? 1.6 : 1);
+    // Ease out the initial lift and flare above the actual surface, including roofs.
+    const descent = Math.min(landing ? 7 : rise, 1.25 + 2.4 * clearance);
+    const targetY = up ? rise : down || landing ? -descent :
+      5 * THREE.MathUtils.smoothstep(liftTime, 0, .36);
+    playerVelocity.y = THREE.MathUtils.damp(playerVelocity.y, targetY, targetY < 0 ? 9 : 7, dt);
     return;
   }
 
@@ -1212,6 +1389,20 @@ function constrainChimneyBase() {
 
 function resolvePlayerCollisions(wasOnFloor) {
   constrainChimneyBase();
+  constrainParking(playerCollider,playerVelocity,CAPSULE_RADIUS,stepOffset);
+  // Bins share a dense decorative mesh. Resolve their cylindrical footprint separately.
+  for (const [bx, by, base] of bins) {
+    const {x,y,z} = playerCollider.start;
+    if (y - CAPSULE_RADIUS >= base + .925 || playerCollider.end.y + CAPSULE_RADIUS <= base) continue;
+    const dx = x - bx, dz = z + by;
+    const distance = Math.hypot(dx, dz);
+    const radius = .306 + CAPSULE_RADIUS;
+    if (distance >= radius) continue;
+    stepOffset.set(distance ? dx : 1, 0, dz).normalize();
+    const inward = playerVelocity.dot(stepOffset);
+    if (inward < 0) playerVelocity.addScaledVector(stepOffset, -inward);
+    playerCollider.translate(stepOffset.multiplyScalar(radius - distance));
+  }
   seatController.collide(playerCollider, playerVelocity);
   playerOnFloor = false;
 
@@ -1288,6 +1479,7 @@ function updatePhysics(dt) {
 
   playerCollider.translate(deltaPos);
   resolvePlayerCollisions(wasOnFloor);
+  if (isFlying && playerOnFloor && deltaPos.y < 0) toggleFlightMode(false);
 
   if (playerOnFloor || isFlying) {
     airborneTime = 0;
@@ -1323,6 +1515,8 @@ function updateCharacterAndCamera(dt) {
 
   student.root.position.set(feetX, visualFeetY + bball.jumpOffset, feetZ);
   student.root.rotation.y = characterYaw;
+  if (!isFlying) flightBank = 0;
+  flightCamera = THREE.MathUtils.damp(flightCamera, isFlying && !landing ? 1 : 0, 4, dt);
 
   // Walking / running / jumping / flying / sitting animation
   const horizSpeed = Math.hypot(playerVelocity.x, playerVelocity.z);
@@ -1354,6 +1548,8 @@ function updateCharacterAndCamera(dt) {
     animateStudent(dt, horizSpeed, {
       vertical: playerVelocity.y,
       flying: isFlying,
+      bank: flightBank,
+      flare: playerVelocity.y < 0 ? 1 - THREE.MathUtils.smoothstep(clearance, .1, 2) : 0,
       mode: seatController.sitting ? 'sit' : parkour.mode,
       elevation: parkour.elevation,
       slope: smoothSlopeGrade,
@@ -1418,7 +1614,7 @@ function updateCharacterAndCamera(dt) {
   } else {
     const pivotH = seatController.sitting ? 1.02 : PLAYER_HEIGHT - 0.25;
     const pivot = new THREE.Vector3(feetX, visualFeetY + pivotH, feetZ);
-    const camDist = isFlying ? 7.2 : seatController.sitting ? 4.2 : 5.0;
+    const camDist = seatController.sitting ? 4.2 : 5 + 2.2 * flightCamera;
     const offsetX = Math.sin(cameraYaw) * Math.cos(cameraPitch) * camDist;
     const offsetY = Math.sin(cameraPitch) * camDist + (seatController.sitting ? 0.45 : 0.65);
     const offsetZ = Math.cos(cameraYaw) * Math.cos(cameraPitch) * camDist;
@@ -1430,11 +1626,6 @@ function updateCharacterAndCamera(dt) {
     camera.position.lerp(desiredCamPos, Math.min(1, 14 * dt));
     camera.lookAt(pivot);
   }
-
-  // Keep directional shadow frustum centered around player for crisp nearby shadows
-  sunLight.position.set(feetX + sunDir.x * 130, visualFeetY + sunDir.y * 130, feetZ + sunDir.z * 130);
-  sunLight.target.position.set(feetX, visualFeetY, feetZ);
-  sunLight.target.updateMatrixWorld();
 }
 
 // ---------------------------------------------------------------------------
@@ -1445,9 +1636,15 @@ const clock = new THREE.Clock();
 function animate() {
   requestAnimationFrame(animate);
   const frameDt = Math.min(0.05, clock.getDelta());
-  if (album.dialog.open) {
+  if (album.dialog?.open) {
     renderFrame();
     return;
+  }
+  clearance = Infinity;
+  if (isFlying && worldReady) {
+    snapRay.origin.copy(playerCollider.start);
+    const hit = worldOctree.rayIntersect(snapRay);
+    if (hit) clearance = Math.max(0, hit.distance - CAPSULE_RADIUS);
   }
   const subDt = frameDt / STEPS_PER_FRAME;
 
@@ -1459,6 +1656,7 @@ function animate() {
   updateCharacterAndCamera(frameDt);
   parkour.draw(student.root, isFirstPerson);
   setupLights.update(frameDt, camera);
+  updateShadows(frameDt, student.root.position, sunDir, worldReady, setupLights.state.playing);
   renderer.toneMappingExposure = THREE.MathUtils.damp(
     renderer.toneMappingExposure, setupLights.exposure(), 5, frameDt
   );

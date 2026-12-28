@@ -1,3 +1,6 @@
+import square231 from '../../scripts/square231.json';
+import g1Pots from '../../scripts/g1_pots220.json';
+import bins from '../../scripts/bins174.json';
 import { plant } from './vegetation.js';
 import { groundFinish } from './ground.js';
 import * as T from 'three';
@@ -25,12 +28,18 @@ satellite.src=satelliteURL;
 const blend=document.querySelector('#blend');
 blend.value=Math.max(0,Math.min(100,Number(new URLSearchParams(location.search).get('overlay'))||0));
 const views = {
+  bins:[27,56,177,116,'垃圾桶分布'],
+  square229:[-115,36,108,89,'高三广场花坛与自行车'],
+  potsG1:[78,50,66,122,'高一楼北侧盆花'],
+  binsG1:[81,46,73,107,'高一楼北侧垃圾桶'],
   books:[layout.sculpture_plaza.cx,layout.sculpture_plaza.cy,62,60,'雕塑广场'],
   sail:[layout.sculpture_plaza.cx,layout.sculpture_plaza.cy,38,30,'帆船雕塑'],
   north95:[-189,108,39,53,'北门小棚与寝室旁公厕'],
   service93:[-151,142,70,46,'热水房、烟囱与超市'],
   coal:[-177,151,60,59,'锅炉房煤场'],
   library:[-119,108,93,48,'图书馆与体育馆'],
+  lawns225:[-113.5,125,74,35,'食堂与两馆绿带'],
+  brick225:[-168.5,10.7,33,21,'高三楼西侧铺砖'],
   mess:[-106,147,76,55,'食堂、超市与寝室'],
   service:[-134,131,143,101,'生活区'],
   dining:[-188,16,47,29,'餐厅平地与高三北端台阶'],
@@ -52,9 +61,14 @@ const views = {
   north:[0,0,1118*.35,1406*.35,'2010 正北'],
   arcade:[-161,72,42,31,"连廊入口"],
   corridor:[-139,65,95,65,'高三连廊'],
+  park232:[0,85,144,82,'中心草坪路缘石'],
   park:[1,66,195,127,'中心公园'],
+  curbs:[layout.track_field.cx+32,81,32,45,'跑道南侧路缘石'],
+  roof235:[-129,95,148,176,'高三楼与图书馆屋顶'],
+  wall234:[193,59,106,218,'操场南侧砖墙'],
   field:[172,65,122,212,'跑道与公厕'],
   westRoad:[72,-10,141,60,"西墙水泥路"],
+  rampTrees:[-71.1,1,19,14,'西坡柳树'],
   bend:[-80,4,61,55,'围墙转折'],
   approach:[-2,-4,96,105,"正门通道"],
   portal:[-1,-9,82,46,'正门细部'],
@@ -132,12 +146,12 @@ const trees=new T.Group();
 scene.add(trees);
 const wingLabels=Object.entries(layout.buildings_wings).flatMap(([key,b])=>{
   if(/Connector|Front/.test(key)) return [];
-  const title=({Utility_Bathhouse:'两层小楼',Supermarket:'超市',Student_Teacher_Canteen:'餐厅附楼',Tech_Review_Main:'科技楼'})[key] ?? b.名称.slice(2);
+  const title=({Utility_Bathhouse:'两层小楼',Supermarket:'超市（三层）',Student_Teacher_Canteen:'餐厅附楼',Tech_Review_Main:'科技楼'})[key] ?? b.名称.slice(2);
   return [[b.cx,b.cy,title]];
 });
 const labelAt=({cx,cy},name)=>[cx,cy,name];
 const labels=[...wingLabels,labelAt(layout.main_teaching_building,'高一教学楼'),
-  labelAt(flags,'旗杆'),labelAt(layout.art_building,'艺术楼'),[85,145,'报告厅'],
+  labelAt(flags,'旗杆'),labelAt(layout.art_building,'艺术楼'),[84,148,'报告厅'],
   labelAt(layout.basketball_zone,'篮球场'),labelAt(layout.track_field,'运动场'),
   labelAt(layout.sculpture_plaza,'中心广场'),[-1.5,-8.79,'正门'],[...site.northGate,'北门']];
 const wings=layout.buildings_wings;
@@ -290,7 +304,7 @@ function draw(){
       ctx.restore();
       if(W>440)tag(W-105,H-83,'进校方向向右偏 '+relief.gateAngle+'°','#095262ed',12);
     }
-    if(['service','coal','west','library','mess'].includes(view) && oblique() && +blend.value){
+    if(['service','coal','west','library','mess','lawns225'].includes(view) && oblique() && +blend.value){
       ctx.save();
       ctx.setLineDash([6,4]);
       for(const [key,height] of Object.entries(relief.serviceEaves)){
@@ -384,6 +398,19 @@ function draw(){
     if(W>440)tag(W-88,H-54,'金色虚线 · 墙脚','#624b21e8',12);
   }
   if(enabled('names')){
+    if (['field','wall234','all'].includes(view)) {
+      ctx.save();
+      ctx.beginPath();
+      relief.brickWall.forEach(([x,y],i)=>{
+        const point=project(x,y,-.4);
+        if(i) ctx.lineTo(...point); else ctx.moveTo(...point);
+      });
+      ctx.strokeStyle='#9b3e27';
+      ctx.lineWidth=3;
+      ctx.stroke();
+      ctx.restore();
+      if(view!=='all') tag(X(214),Y(61),'旧砖墙','#803421ee',13);
+    }
     // The two fence returns are obscured in the original image.
     ctx.save();
     ctx.lineWidth=3; ctx.strokeStyle='#f69423'; ctx.setLineDash([5,3]);
@@ -409,6 +436,7 @@ function draw(){
       tag(...project(-180,88+28/12),'左门 · 上二楼');
       tag(...project(-180,102+28/12),'右门 · 一楼');
     }
+    if(['mess','lawns225','service'].includes(view)) tag(...project(-113.5,129.6,1.64),'第一食堂入口','#215799');
     if(!special && px>=4.5) {
       const bridge=wings.G3_Tech_Connector;
       tag(X(bridge.cx-bridge.w/2+site.bridgeWidth/2),Y(bridge.cy),'高三连廊');
@@ -427,7 +455,7 @@ function draw(){
       entry(wc.cx+wc.womenDX,wc.cy-wc.l/2-2.5,'女厕');
       entry(wc.cx+wc.menDX,wc.cy-wc.l/2-2.5,'男厕');
       const utility=wings.Utility_Bathhouse;
-      entry(utility.cx-utility.w/2+4,utility.cy-utility.l/2,'敞口 · 向右取水');
+      entry(-177.5625,utility.cy-utility.l/2,'热水房入口');
       if(view==='flags'){
         entry(128.36,flags.cy,'主席台');
         entry(128.69,flags.cy+10,'三级台阶');
@@ -441,7 +469,7 @@ function draw(){
         }
       }
       if(view==='corridor' || view==='arcade'){
-        entry(-168.25,65.5,'连廊门');
+        entry(-168.25,65.5,'西入口');        entry(-166.95,62.55,'南侧内门');        entry(-159.5,82.25,'南端门');
         entry(-158,71,'连廊红砖');
         const av=wings.AudioVisual_Bldg;
         entry(av.cx,av.cy-av.l/2,'电教馆门');
@@ -462,11 +490,49 @@ function draw(){
         entry(-177,13,'高三北端五级');
         entry(-193,8.7,'沿墙草坪');
       }
-      for(const {name,building,offset} of site.dining){
+      for(const {name,building,offset,signOffset} of site.dining){
         const b=wings[building];
-        entry(b.cx+offset,b.cy-b.l/2-2,name);
+        entry(b.cx+(signOffset??offset),b.cy-b.l/2-2,name);
       }
     }
+  }
+  if(view==='square229' && enabled('names')){
+    ctx.save();
+    square231.beds.forEach(([x,y,a],i)=>{
+      const [u,v]=project(x,y,square231.base);
+      tag(u+(a?0:3.2*px),v-(a?3.2*px:0),'花坛'+(i+1),'#98364b',12);
+    });
+    for(const [zone,x,y] of [[1,-148,10],[2,-111,10],[3,-108,25]]){
+      const count=square231.bikes.filter(b=>b[0]===zone).length;
+      tag(...project(x,y,square231.base),'新增 '+count+' 辆','#205388',12);
+    }
+    tag(...project(-118,-4.5),'沿栏草坪','#326433',12);
+    ctx.restore();
+  }
+  if(view==='potsG1'||params.get('pots')==='1'){
+    ctx.save();
+    g1Pots.forEach(([x,y],i)=>{
+      const [u,v]=project(x,y);
+      ctx.beginPath();
+      ctx.moveTo(u-1.4*px,v);
+      ctx.lineTo(u-3.7*px,v);
+      ctx.strokeStyle='#a21156';
+      ctx.lineWidth=2;
+      ctx.stroke();
+      tag(u-3.7*px-10,v,String(i+1),'#951648',12);
+    });
+    ctx.restore();
+  }
+  if(view==='courts'||view==='bins'||view==='binsG1'||params.get('bins')==='1'){
+    ctx.save();
+    const radius=view==='all'?4:7;
+    for(const [x,y,h] of bins){
+      const [u,v]=project(x,y,h+.92);
+      ctx.beginPath();ctx.arc(u,v,radius,0,2*Math.PI);
+      ctx.fillStyle='#de1850';ctx.fill();
+      ctx.strokeStyle='white';ctx.lineWidth=2;ctx.stroke();
+    }
+    ctx.restore();
   }
   if(view==='position'){
     const [x,y,h]=bird.position;
@@ -563,7 +629,7 @@ function setBlend(){
 blend.oninput=setBlend;
 setBlend();
 addEventListener('resize',resize);
-if (!['all','field','park','dining','street','approach','bend'].includes(view)) document.getElementById('trees').setAttribute('aria-pressed','false');
+if (!['all','field','park','dining','street','approach','bend','rampTrees','lawns225'].includes(view)) document.getElementById('trees').setAttribute('aria-pressed','false');
 resize();
 reset(view);
 async function init(){

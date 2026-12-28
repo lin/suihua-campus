@@ -57,18 +57,21 @@ function glazing(material, atlas, power, room, sunDir) {
   const artGreen=/^Mat_(Art_DarkGlass|Curtain_Glass)$/.test(material.name);
   const green=mainGreen || artGreen;
   if(green){
-    material.roughness=.06;
-    material.metalness=.36;
-    material.envMapIntensity=.32;
-    if(artGreen) material.color.setRGB(.042,.138,.112);
-    else material.color.setRGB(.048,.148,.142);
+    material.roughness=mainGreen ? .08 : .06;
+    material.metalness=mainGreen ? .10 : .36;
+    material.envMapIntensity=mainGreen ? .16 : .32;
+    if(artGreen) material.color.setRGB(.0664,.1650,.1494);
+    else material.color.setRGB(.0193,.1509,.1175);
   }
   const entry=material.name==='Mat_EntryGlass17';
-  material.customProgramCacheKey=()=>southGlass?'south132b':mainGreen?'mainGreen132b':entry?'entry17':artGreen?'artGreen132b':room?'class15':material.name==='Mat_SeniorDoorGlass'?'entry15':'lobby14';
+  const doorGlass=/^Mat_(EntryGlass17|G1DoorGlass|SeniorDoorGlass)$/.test(material.name);
+  material.customProgramCacheKey=()=>southGlass?'south152':mainGreen?'mainGreen152':doorGlass?'doorGlass188':artGreen?'artGreen147':room?'class15':'lobby14';
   material.onBeforeCompile=shader=>{
     shader.uniforms.evening=power;
     shader.uniforms.siteReflection={value:atlas};
     shader.uniforms.uSunDir={value:sunDir};
+    shader.uniforms.uOvercast=envUniforms.uOvercast;
+    shader.uniforms.uTime=envUniforms.uTime;
     shader.vertexShader=`
       varying vec3 glassPoint;
       ${room?'attribute float room; varying float warmth;':''}
@@ -81,8 +84,33 @@ function glazing(material, atlas, power, room, sunDir) {
       uniform float evening;
       uniform sampler2D siteReflection;
       uniform vec3 uSunDir;
+      uniform float uOvercast;
+      uniform float uTime;
       varying vec3 glassPoint;
       ${room?'varying float warmth;':''}
+      float gHash21(vec2 p){
+        p=fract(p*vec2(123.34,456.21));
+        p+=dot(p,p+45.32);
+        return fract(p.x*p.y);
+      }
+      float gNoise2(vec2 p){
+        vec2 i=floor(p), f=fract(p);
+        f=f*f*(3.-2.*f);
+        return mix(
+          mix(gHash21(i),gHash21(i+vec2(1.,0.)),f.x),
+          mix(gHash21(i+vec2(0.,1.)),gHash21(i+vec2(1.,1.)),f.x),
+          f.y
+        );
+      }
+      float gCloudFbm(vec2 p){
+        float v=0., a=.52;
+        for(int i=0;i<3;i++){
+          v+=a*gNoise2(p);
+          p=p*2.07+vec2(13.4,7.9);
+          a*=.48;
+        }
+        return v;
+      }
     `+shader.fragmentShader;
     if(room)shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
       vec3 eye=normalize(cameraPosition-glassPoint);
@@ -91,7 +119,8 @@ function glazing(material, atlas, power, room, sunDir) {
       vec2 offset=vec2(dot(eye,cross(vec3(0.,1.,0.),panelNormal)), -eye.y);
       // Keep the curtain image in its own tile at grazing angles.
       vec2 shifted=clamp(innerUV+offset*.105,vec2(.019),vec2(.981));
-      vec3 interior=texture2D(map,(floor(vMapUv*4.)+shifted)*.25).rgb;
+      // Derive the mip level from continuous UVs, not the tile seam.
+      vec3 interior=textureGrad(map,(floor(vMapUv*4.)+shifted)*.25,dFdx(vMapUv),dFdy(vMapUv)).rgb;
       diffuseColor.rgb*=interior;
     `).replace('#include <emissivemap_fragment>',`
       #include <emissivemap_fragment>
@@ -137,10 +166,22 @@ function glazing(material, atlas, power, room, sunDir) {
     shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
       vec3 N=normalize(inverseTransformDirection(normal,viewMatrix));
       vec3 V=normalize(cameraPosition-glassPoint);
-      // Reconstruct smooth cylindrical/elliptical normals across flat export segments.
+      // Reconstruct cylindrical/elliptical normals across export segments.
       bool crown=${mainGreen?'true':'false'} && glassPoint.y>=21.2
-        && abs(N.y)<.5 && abs(length(glassPoint.xz-vec2(103.9,-40.95))-9.08)<.18;
-      if(crown) N=normalize(vec3(glassPoint.x-103.9,0.,glassPoint.z+40.95));
+        && abs(N.y)<.5 && abs(length(glassPoint.xz-vec2(102.6125,-40.95))-10.65)<.18;
+      float crownAng=0., crownColAO=1.;
+      if(crown){
+        crownAng=atan(glassPoint.z+40.95,glassPoint.x-102.6125);
+        float bayF=fract(crownAng/(6.2831853/16.));
+        // Subtle recessed shadow right beside the 16 white vertical columns
+        crownColAO=mix(.78,1.,smoothstep(0.,.065,min(bayF,1.-bayF)));
+        // Segmented architectural glass panes (2 sub-panes per bay = 32 facets)
+        float paneStep=6.2831853/32.;
+        float paneCenter=(floor(crownAng/paneStep)+.5)*paneStep;
+        vec3 cylN=normalize(vec3(glassPoint.x-102.6125,0.,glassPoint.z+40.95));
+        vec3 facetN=normalize(vec3(cos(paneCenter),0.,sin(paneCenter)));
+        N=normalize(mix(cylN,facetN,.68));
+      }
       vec2 ebRel=glassPoint.xz-vec2(113.5,-40.95);
       bool semiBay=${southGlass?'true':'false'} && glassPoint.y>=4.0 && glassPoint.y<=7.7
         && abs(N.y)<.5 && glassPoint.x>113.42 && abs(length(ebRel/vec2(2.414,7.554))-1.)<.12;
@@ -149,11 +190,11 @@ function glazing(material, atlas, power, room, sunDir) {
         && abs(N.y)<.5 && abs(length(glassPoint.xz-vec2(85.,-145.))-11.26)<.22;
       if(audBand) N=normalize(vec3(glassPoint.x-85.,0.,glassPoint.z+145.));
       const bool coated=${green?'true':'false'};
-      // Continuous tempered-glass "roller wave" flatness undulation (no artificial mid-pane seams).
-      float glassWave=0.;
+      // Subtle tempered-glass roller wave + per-pane installation micro-tilt on Main Building glass.
+      float glassWave=0., paneTone=1.;
       if(coated && abs(N.y)<.6){
         float hCoord;
-        if(crown) hCoord=atan(glassPoint.z+40.95,glassPoint.x-103.9)*9.08;
+        if(crown) hCoord=crownAng*10.65;
         else if(semiBay) hCoord=atan(ebRel.y/7.554,ebRel.x/2.414)*5.2;
         else if(audBand) hCoord=atan(glassPoint.z+145.,glassPoint.x-85.)*11.26;
         else hCoord=(abs(N.x)>.5 ? glassPoint.z : glassPoint.x);
@@ -162,8 +203,20 @@ function glazing(material, atlas, power, room, sunDir) {
         glassWave=w1;
         vec3 Tg=normalize(cross(vec3(0.,1.,0.),N+vec3(1e-5,0.,0.)));
         vec3 Bg=normalize(cross(N,Tg));
-        float warp=(crown || semiBay || audBand) ? .0075 : .0105;
-        N=normalize(N + Tg*(w1*warp) + Bg*(w2*warp*.75));
+        float warp=(crown || semiBay || audBand) ? .0055 : .0085;
+        vec2 tilt=vec2(0.);
+        if(${mainGreen?'true':'false'}){
+          vec2 paneId=crown
+            ? vec2(floor(crownAng/(6.2831853/32.)), step(23.25,glassPoint.y))
+            : semiBay
+              ? vec2(floor(atan(ebRel.y/7.554,ebRel.x/2.414)/.35), step(3.9,glassPoint.y))
+              : vec2(floor(hCoord/1.72), floor((glassPoint.y-.35)/2.20));
+          float rx=gHash21(paneId+vec2(3.7,11.3))-.5;
+          float ry=gHash21(paneId+vec2(29.1,5.9))-.5;
+          tilt=vec2(rx,ry)*(crown ? vec2(.036,.024) : vec2(.030,.022));
+          paneTone=.93+.14*gHash21(paneId+vec2(71.4,19.2));
+        }
+        N=normalize(N + Tg*(w1*warp+tilt.x) + Bg*(w2*warp*.75+tilt.y));
       }
       vec3 R=reflect(-V,N);
       vec3 probe;
@@ -221,7 +274,23 @@ function glazing(material, atlas, power, room, sunDir) {
         float dusk=4.*evening*(1.-evening);
         vec3 reflected=envRaw*mix(vec3(.04,.074,.13),vec3(.85,.98,1.08),sun);
         float blend=influence*(.29+.47*fresnel)*(.55+.45*sun);
-        if(${entry?'true':'false'})blend*=.46+.4*fresnel;
+        if(${doorGlass?'true':'false'}){
+          // Photorealistic tempered entrance door glass: softly-lit shaded vestibule interior
+          // (neither pitch-black nor bright) with subtle parallax inner wall/frame depth + Fresnel reflection.
+          vec3 inRayD=normalize(glassPoint-cameraPosition);
+          float hPos=(abs(N.x)>.5 ? glassPoint.z+inRayD.z*1.85 : glassPoint.x+inRayD.x*1.85);
+          float vPos=glassPoint.y+inRayD.y*1.65;
+          float innerMull=smoothstep(.04,.16,abs(fract(hPos*.52)-.5));
+          float floorGrad=smoothstep(.35,2.7,vPos);
+          vec3 vestInterior=mix(vec3(.022,.026,.028),vec3(.044,.050,.054),floorGrad*(.45+.55*innerMull));
+          // Very subtle indoor lobby ambient in linear space (sRGB ~0.19-0.26, shaded but not pitch black)
+          float ceilingGlow=smoothstep(1.9,3.4,vPos)*smoothstep(.15,.45,innerMull);
+          vestInterior+=mix(vec3(.014,.016,.018),vec3(.22,.17,.11),evening)*ceilingGlow;
+          float doorReflW=clamp(.07+.42*fresnel5+.14*fresnel,0.,.56)*(.50+.50*sun);
+          vec3 skyReflDoor=mix(envRaw,vec3(dot(envRaw,vec3(.2126,.7152,.0722))),.25)*mix(vec3(.06,.10,.16),vec3(.88,.96,1.02),sun);
+          reflected=mix(vestInterior,skyReflDoor,doorReflW);
+          blend=influence*.86;
+        }else if(${entry?'true':'false'})blend*=.46+.4*fresnel;
         if(coated){
           // Expand bright sky/cloud dynamic range from LDR atlas for realistic mirror brilliance.
           float rawLum=dot(envRaw,vec3(.2126,.7152,.0722));
@@ -230,7 +299,7 @@ function glazing(material, atlas, power, room, sunDir) {
           vec3 envHdr=envRaw*hdrBoost*mix(vec3(.045,.082,.14),vec3(.90,1.0,1.06),sun);
           float envLum=dot(envHdr,vec3(.2126,.7152,.0722));
           // Keep natural sky/cloud/tree hue while letting the green coating unify the reflection.
-          vec3 envRefl=mix(vec3(envLum),envHdr,${mainGreen?'.38':'.24'});
+          vec3 envRefl=mix(vec3(envLum),envHdr,${mainGreen?'.37':'.11'});
           vec3 warmSky=vec3(.68,.33,.13)*smoothstep(-.08,.48,ray.y);
           // Subtle architectural interior depth & horizontal floor-slab spandrel bands.
           float storyF=fract((glassPoint.y-.35)/3.82);
@@ -241,43 +310,86 @@ function glazing(material, atlas, power, room, sunDir) {
           vec3 inRay=normalize(glassPoint-cameraPosition);
           float inX=(abs(N.x)>.5 ? glassPoint.z+inRay.z*2.2 : glassPoint.x+inRay.x*2.2);
           float bayShade=.78+.22*smoothstep(.08,.35,abs(fract(inX*.24)-.5));
-          // Physical sun-dir specular highlight + smooth sky-dome sheen on curved bays.
+          // Physical sun-dir specular highlight.
           vec3 sunU=normalize(uSunDir);
           vec3 H=normalize(V+sunU);
           float sunSpec=pow(max(0.,dot(N,H)),180.)*.50+pow(max(0.,dot(N,H)),40.)*.07;
           if(${mainGreen?'true':'false'}){
-            // Grade 1 Teaching Building: F-green / jade-teal solar-control reflective glass.
-            // Unified glass identity on north, south, and rotunda; south reads brighter from open sky & sun.
-            float R0=${southGlass?'.49':'.42'};
-            float reflWeight=R0+(1.-R0)*(.52*fresnel+.36*fresnel5);
+            // Grade 1 Teaching Building (physically grounded emerald architectural glass).
+            float sBoost=${southGlass?'1.02':'1.'};
+            float clearDay=sun*(1.-uOvercast*.85);
+            // Analytic dynamic sky + drifting clouds matching scene sun & weather
+            float skyElev=clamp(R.y,0.,1.);
+            vec3 skyZenith=mix(vec3(.22,.46,.78),vec3(.38,.42,.48),uOvercast);
+            vec3 skyHorizon=mix(vec3(.78,.88,.97),vec3(.60,.64,.69),uOvercast);
+            vec3 liveSky=mix(skyHorizon,skyZenith,pow(skyElev,.52));
+            // Sun-side atmospheric glow vs. deeper anti-solar sky
+            float sunAlign=max(0.,dot(R,sunU));
+            liveSky+=vec3(.42,.40,.34)*pow(sunAlign,3.5)*(1.-uOvercast*.85)*.50;
+            // Soft sunlit clouds reflected in the upper hemisphere
+            vec2 cloudUV=R.xz/(max(R.y,.08)+.16)*1.15+vec2(uTime*.004,uTime*.002);
+            float cl=smoothstep(.40,.74,gCloudFbm(cloudUV))*smoothstep(.01,.22,R.y);
+            vec3 cloudCol=mix(vec3(1.02,1.04,1.08),vec3(.66,.69,.73),uOvercast);
+            liveSky=mix(liveSky,cloudCol,cl*(.64-.20*uOvercast));
+            liveSky=liveSky*mix(vec3(.04,.065,.11),vec3(1.),sun)+dusk*warmSky*.85;
+            // Blend campus atlas (trees/ground/plaza) below horizon with crisp dynamic sky above
+            float upperSky=smoothstep(-.05,.18,R.y);
+            vec3 combinedEnv=mix(envHdr,mix(envHdr,liveSky,.78),upperSky);
+            // Architectural overhang cornice shadow & soffit reflection occlusion
+            float soffitAO=1., eaveSunLit=1., soffitHit=0.;
+            if(crown){
+              float distTop=max(0.,25.80-glassPoint.y);
+              soffitAO=mix(.34,1.,smoothstep(0.,.74,distTop))*crownColAO;
+              float sunHoriz=max(.24,length(sunU.xz));
+              float eaveDrop=clamp(.67*max(0.,sunU.y)/sunHoriz,.38,1.38);
+              eaveSunLit=mix(smoothstep(eaveDrop-.14,eaveDrop+.10,distTop),1.,uOvercast*.75);
+              float rOut=max(.06,dot(R.xz,N.xz));
+              soffitHit=smoothstep(distTop/.72-.16,distTop/.72+.12,max(0.,R.y)/rOut);
+            }else if(!semiBay){
+              // Subtle recessed lintel occlusion under 5F parapet (y~20.1) & 2F transom (y~8.35)
+              float d5=abs(20.18-glassPoint.y);
+              float d2=abs(8.38-glassPoint.y);
+              float nearTop=step(glassPoint.y,20.22)*(1.-smoothstep(0.,.42,d5))
+                           +step(glassPoint.y,8.42)*(1.-smoothstep(0.,.36,d2));
+              soffitAO=1.-clamp(nearTop,0.,1.)*.36;
+            }
+            // Reflections aiming upward into the rotunda overhang see the shaded soffit, not open sky
+            vec3 soffitCol=vec3(.11,.14,.16)*(.12+.88*sun);
+            combinedEnv=mix(combinedEnv,soffitCol,soffitHit*.90);
+            // Preserve V149 emerald-teal architectural glass with crisp dielectric Fresnel sky reflections
+            float envL=dot(combinedEnv,vec3(.2126,.7152,.0722));
+            vec3 envBalanced=mix(vec3(envL),combinedEnv,.62);
+            float R0=${southGlass?'.30':'.28'};
+            float reflWeight=R0+(1.-R0)*(.48*fresnel+.46*fresnel5);
+            // Normal incidence carries the emerald coating tint; grazing Fresnel shifts toward crisp natural sky
             vec3 coatTint=mix(
-              ${southGlass?'vec3(.45,.90,.88)':'vec3(.39,.82,.80)'},
-              vec3(.70,.95,.95),
-              .60*fresnel+.25*fresnel5
+              vec3(.155,.595,.465)*sBoost,
+              vec3(.68,.86,.90),
+              .46*fresnel+.44*fresnel5
             );
-            vec3 bodyColor=(${southGlass?'vec3(.015,.058,.056)':'vec3(.011,.042,.040)'})*vision*bayShade;
-            vec3 interior=bodyColor*(.08+.92*sun);
-            vec3 skyRefl=coatTint*(envRefl+dusk*warmSky)*(.95+.05*glassWave);
-            // Luminous sky-arc sweep on cylindrical rotunda & south curved semi-bay.
-            float curveMask=(crown || semiBay) ? 1. : .10;
-            float sunAz=max(0.,dot(normalize(R.xz+vec2(1e-5)),normalize(vec2(${southGlass?'1.':'-1.'},.42))));
-            float skyWin=smoothstep(-.02,.22,R.y)*(1.-smoothstep(.58,.92,R.y));
-            float arcSheen=(.22*pow(sunAz,5.)+.52*pow(sunAz,36.))*skyWin*curveMask*sun;
-            reflected=mix(interior,skyRefl,reflWeight)
-              +vec3(.74,.97,1.)*(arcSheen+sunSpec*sun*(crown||semiBay?1.15:.40));
-            blend=influence*(.91+.07*fresnel);
+            // Sunlit vs shaded directional body depth
+            float NdotL=max(0.,dot(N,sunU));
+            float dirShade=.62+.38*NdotL*eaveSunLit*(1.-uOvercast*.6);
+            vec3 bodyColor=vec3(.0110,.0561,.0704)*(${southGlass?'1.224':'1.'})*vision*bayShade*dirShade;
+            vec3 interior=bodyColor*(.08+.92*sun)*soffitAO;
+            vec3 skyRefl=coatTint*envBalanced*(.88+.07*glassWave)*paneTone*mix(.48,1.,soffitAO);
+            // Crisp physical sun specular glint only where sun actually reflects (no fake plastic band)
+            float crispSun=(pow(max(0.,dot(N,H)),360.)*1.35+pow(max(0.,dot(N,H)),72.)*.10)
+              *clearDay*eaveSunLit*(1.-soffitHit);
+            reflected=mix(interior,skyRefl,reflWeight)+vec3(.90,.98,1.)*crispSun;
+            blend=influence*clamp(.86+.09*fresnel,0.,1.);
           }else{
-            // Art Building: refined smoky bottle-emerald reflective coated glass.
-            float R0=.44;
+            // Art Building (V147 user-tuned reflective coated glass).
+            float R0=.21;
             float reflWeight=R0+(1.-R0)*(.52*fresnel+.36*fresnel5);
             vec3 coatTint=mix(vec3(.44,.82,.75),vec3(.74,.94,.89),.62*fresnel+.22*fresnel5);
             vec3 bodyColor=vec3(.008,.029,.024)*vision*bayShade;
             vec3 interior=bodyColor*(.08+.92*sun);
-            vec3 skyRefl=coatTint*(envRefl+dusk*warmSky)*(.84+.04*glassWave);
+            vec3 skyRefl=coatTint*(envRefl+dusk*warmSky)*(.74+.04*glassWave);
             float glint=audBand ? pow(max(0.,dot(normalize(R.xz+vec2(1e-5)),normalize(vec2(-1.,.08)))),180.)*smoothstep(-.04,.2,R.y)*.38 : 0.;
             reflected=mix(interior,skyRefl,reflWeight)
               +vec3(.76,.95,.92)*sun*(glint+sunSpec*(audBand?.80:.32));
-            blend=influence*(.87+.09*fresnel);
+            blend=influence*clamp(.60+.09*fresnel,0.,1.);
           }
         }
         outgoingLight=mix(outgoingLight,reflected,blend);
@@ -411,32 +523,49 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
   const precip = createPrecipitation(scene, isMobile);
 
   const state = {
-    minutes: initMode === 2 ? 1230 : initMode === 1 ? 1085 : 750, // 20:30 / 18:05 / 12:30
-    season: 'summer', // 'summer' | 'winter'
+    minutes: initMode === 2 ? 1230 : initMode === 1 ? 1150 : 750, // 20:30 / 19:10 / 12:30
     weather: 'clear', // 'clear' | 'overcast' | 'precip'
     playing: false,
   };
 
   let globe, lane, arcade;
-  let currentAtmo = evaluateAtmosphere(state.minutes, state.season, state.weather);
+  let currentAtmo = evaluateAtmosphere(state.minutes, 'summer', state.weather);
 
-  function weatherIcon() {
-    if (state.weather === 'precip') return state.season === 'winter' ? '🌨️' : '🌧️';
-    if (state.weather === 'overcast') return '☁️';
-    if (currentAtmo.sinElev < -0.02) return '🌙';
-    if (currentAtmo.goldenSmooth > 0.35) return '🌅';
-    return state.season === 'winter' ? '❄️' : '☀️';
+  const TIME_PHASE_ICONS = {
+    day: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2.5M12 19.5V22M4.93 4.93l1.77 1.77M17.3 17.3l1.77 1.77M2 12h2.5M19.5 12H22M6.7 17.3l-1.77 1.77M19.07 4.93l-1.77 1.77"/></svg>',
+    golden: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 4v2.5M4.93 7.93l1.77 1.77M19.07 7.93l-1.77 1.77M2 16h20"/><path d="M7 16a5 5 0 0 1 10 0"/><path d="M5 20h14"/></svg>',
+    night: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.3 14.4A8.5 8.5 0 1 1 9.6 3.7a6.6 6.6 0 0 0 10.7 10.7Z"/></svg>',
+  };
+
+  function timePhase() {
+    if (currentAtmo.sinElev < -0.02) return 'night';
+    if (currentAtmo.goldenSmooth > 0.35) return 'golden';
+    return 'day';
   }
 
   let lastPanelState;
+  let lastIconPhase;
   function syncUI() {
-    const key = [Math.round(state.minutes), state.playing, state.weather, state.season, weatherIcon()].join('/');
+    const phase = timePhase();
+    const key = [Math.round(state.minutes), phase].join('/');
     if (key === lastPanelState) return;
     lastPanelState = key;
     const timeStr = formatMinutes(state.minutes);
-    const periodStr = getPeriodLabel(state.minutes, state.season);
+    const periodStr = getPeriodLabel(state.minutes, 'summer');
+    const triggerBtnEl = document.getElementById('env-toggle');
+    if (triggerBtnEl) triggerBtnEl.dataset.timePhase = phase;
+    const panelEl = document.getElementById('env-panel');
+    if (panelEl) panelEl.dataset.timePhase = phase;
+    if (phase !== lastIconPhase) {
+      lastIconPhase = phase;
+      const svg = TIME_PHASE_ICONS[phase];
+      const triggerIcon = document.getElementById('env-trigger-icon');
+      if (triggerIcon) triggerIcon.innerHTML = svg;
+      const panelIcon = document.getElementById('env-panel-icon');
+      if (panelIcon) panelIcon.innerHTML = svg;
+    }
     const triggerText = document.getElementById('env-trigger-text');
-    if (triggerText) triggerText.textContent = `${weatherIcon()} ${timeStr}`;
+    if (triggerText) triggerText.textContent = timeStr;
     const clockEl = document.getElementById('env-clock');
     if (clockEl) clockEl.textContent = timeStr;
     const tagEl = document.getElementById('env-period-tag');
@@ -445,34 +574,10 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
     if (slider && document.activeElement !== slider) {
       slider.value = String(Math.round(state.minutes));
     }
-    const playBtn = document.getElementById('env-play');
-    if (playBtn) {
-      playBtn.setAttribute('aria-pressed', String(state.playing));
-      playBtn.textContent = state.playing ? '⏸ 暂停' : '▶ 流动';
-    }
-    document.querySelectorAll('[data-season]').forEach(btn => {
-      btn.setAttribute('aria-pressed', String(btn.dataset.season === state.season));
-    });
-    document.querySelectorAll('[data-weather]').forEach(btn => {
-      btn.setAttribute('aria-pressed', String(btn.dataset.weather === state.weather));
-      if (btn.dataset.weather === 'precip') {
-        btn.textContent = state.season === 'winter' ? '🌨️ 飘雪' : '🌧️ 雨天';
-      }
-    });
-    const duskChip = document.querySelector('[data-time-preset="dusk"]');
-    if (duskChip) {
-      duskChip.dataset.minutes = state.season === 'winter' ? '970' : '1085';
-      duskChip.textContent = state.season === 'winter' ? '黄昏 16:10' : '黄昏 18:05';
-    }
-    document.querySelectorAll('[data-time-preset]').forEach(btn => {
-      const target = Number(btn.dataset.minutes);
-      const active = Math.abs(((state.minutes % 1440) + 1440) % 1440 - target) <= 15;
-      btn.setAttribute('aria-pressed', String(active));
-    });
   }
 
   function applyState() {
-    currentAtmo = evaluateAtmosphere(state.minutes, state.season, state.weather);
+    currentAtmo = evaluateAtmosphere(state.minutes, 'summer', state.weather);
     const a = currentAtmo;
 
     envUniforms.uSunDir.value.copy(a.trueSun);
@@ -561,12 +666,6 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
     btn.addEventListener('click', () => {
       state.minutes = Number(btn.dataset.minutes);
       state.playing = false;
-      applyState();
-    });
-  });
-  document.querySelectorAll('[data-season]').forEach(btn => {
-    btn.addEventListener('click', () => {
-      state.season = btn.dataset.season;
       applyState();
     });
   });
@@ -717,7 +816,7 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
         material.envMapIntensity=isRing ? 1.95 : 2.15;
         material.metalness=isRing ? 0.82 : 0.78;
         material.roughness=isRing ? 0.27 : 0.30;
-        material.customProgramCacheKey=()=> isRing ? 'sailRing130b' : 'sailBronze130b';
+        material.customProgramCacheKey=()=> isRing ? 'sailRing130b' : 'sailBronze219';
         material.onBeforeCompile=shader=>{
           shader.vertexShader=`
             varying vec3 sWorldPos;
@@ -746,7 +845,8 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
             vec3 burnished=vec3(.44,.30,.19);
             float rubMask=smoothstep(.56,.86,patina)*(.65+.35*streak);
             float edgeGleam=pow(clamp(wn.y*.78+max(0.,wn.x)*.42,0.,1.),1.9);
-            diffuseColor.rgb*=.78;
+            // Lighten the bronze sails while retaining the darker ring finish.
+            diffuseColor.rgb*=${isRing ? '.78' : '1.04'};
             diffuseColor.rgb=mix(diffuseColor.rgb,darkOx,.38*(1.-patina));
             diffuseColor.rgb=mix(diffuseColor.rgb,warmCopper,.26*smoothstep(.45,.76,midPat)*(1.-abs(wn.z)*.58));
             diffuseColor.rgb=mix(diffuseColor.rgb,burnished,.30*rubMask+.22*edgeGleam);
@@ -985,10 +1085,21 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
           `);
         };
       }
-      if(material?.name==='Mat_EntrySteel17'){
-        material.color.setRGB(.64,.65,.62);
-        material.metalness=.48;
-        material.roughness=.31;
+      if(/^Mat_(StainlessDoor188|EntrySteel17|SeniorSteel|G1Alloy)$/.test(material?.name)){
+        // Brushed 304 stainless steel door frames, grilles & tubular U-handles
+        material.color.setRGB(1,1,1);
+        material.metalness=.88;
+        material.roughness=.95;
+        material.envMapIntensity=1.55;
+      }
+      if(material?.name==='Mat_DoorGlassClear188'){
+        material.transparent=true;
+        material.opacity=.34;
+        material.roughness=.06;
+        material.metalness=.10;
+        material.depthWrite=false;
+        material.side=T.DoubleSide;
+        material.envMapIntensity=1.15;
       }
       if(material?.name==='Mat_ArcadeLight21') arcade=material;
       if(material?.name==='Mat_Gold_Text'){
@@ -1055,8 +1166,15 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
       const x=(x0+x1)/2,z=-(y0+y1)/2,w=x1-x0,d=y1-y0,h=base+height;
       const out=name==='Tech_Review_SouthWing'?.18:.13, topY=h+(name==='Tech_Review_SouthWing'?.18:.06);
       for(const side of [-1,1]){
-        strips.push([x+side*(w/2+out),topY,z,.16,.21,d+out*2+.1],
-                    [x,topY,z+side*(d/2+out),w+out*2+.1,.21,.16]);
+        if(name==='central_pavilion'){
+          // Split roof edge strips around the V158 rotunda parapet opening (Y in [37.80, 44.10]).
+          const segs=[[y0-out-.05,37.80],[44.10,y1+out+.05]];
+          for(const [ya,yb] of segs)strips.push([x+side*(w/2+out),topY,-(ya+yb)/2,.16,.21,yb-ya]);
+          strips.push([x,topY,z+side*(d/2+out),w+out*2+.1,.21,.16]);
+        }else{
+          strips.push([x+side*(w/2+out),topY,z,.16,.21,d+out*2+.1],
+                      [x,topY,z+side*(d/2+out),w+out*2+.1,.21,.16]);
+        }
         if(!name.endsWith('_wing')){
           for(const edge of [-1,1])strips.push([x+side*(w/2+.08),base+height/2,z+edge*(d/2+.08),.13,height,.13]);
         }
