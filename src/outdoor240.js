@@ -1,5 +1,6 @@
 import { envUniforms } from './environment.js';
 import * as T from 'three';
+import { ASSET_BASE } from './assetBase.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { countrysideInstanced } from './rural240.mjs';
 
@@ -530,11 +531,11 @@ export async function addRural(root, lite=false, loader=null){
   // 2. Load high-craft rural bungalow & poplar tree prototypes and instance them
   const file = lite ? 'rural-proto-phone.bin' : 'rural-proto.glb';
   try{
-    const resp=await fetch(import.meta.env.BASE_URL + file);
+    const resp=await fetch(ASSET_BASE + file);
     if(!resp.ok) throw Error(file + ' HTTP ' + resp.status);
     const buf=await resp.arrayBuffer();
     const gltfLoader = loader || new GLTFLoader();
-    const {scene:protoScene}=await gltfLoader.parseAsync(buf, import.meta.env.BASE_URL);
+    const {scene:protoScene}=await gltfLoader.parseAsync(buf, ASSET_BASE);
     for(const v of [0,1,2,3]){
       const list=houses.filter(h=>h.variant===v);
       mountInstancedProto(root, protoScene.getObjectByName('RuralHouse_'+v), list, (matName, it)=>{

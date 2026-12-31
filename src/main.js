@@ -1,4 +1,5 @@
 import { tourPose, duration as tourDuration, nearbyBuilding, tourMinutes } from "./campusTour.js";
+import { ASSET_BASE } from "./assetBase.js";
 import { scenery } from "./scenery.js";
 import { constrainParking } from './squareParking.js';
 import { campusShadows } from './campusShadows.js';
@@ -523,7 +524,7 @@ if (lite) {
 }
 
 function loadStudent() {
-  return new GLTFLoader().loadAsync(`${BASE}student.glb`).then(mountAvatar).catch(error => {
+  return new GLTFLoader().loadAsync(`${ASSET_BASE}student.glb`).then(mountAvatar).catch(error => {
     student.bodyGroup.visible = true;
     console.warn('校服角色加载失败，使用默认人物', error);
   });
@@ -533,7 +534,7 @@ const nextPaint = () => new Promise(resolve => requestAnimationFrame(() => reque
 const COLLIDER_MESH_PATTERN = /Campus_Terrain|Campus_SolidStructure|Props_SoccerGoal_/i;
 
 gltfLoader.load(
-  `${BASE}${campusFile}`,
+  `${ASSET_BASE}${campusFile}`,
   async (gltf) => {
     try {
       setDownloadProgress(78);

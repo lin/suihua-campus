@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { ASSET_BASE } from './assetBase.js';
 import estateTrees from './data/estateTrees239.json';
 import estateShrubs from './data/estateShrubs262.json';
 import { envUniforms } from './environment.js';
@@ -72,7 +73,7 @@ function generator(seed) {
   return () => ((seed = Math.imul(seed, 1664525) + 1013904223 >>> 0) / 4294967296);
 }
 
-const BASE = import.meta.env.BASE_URL;
+const BASE = ASSET_BASE;
 const loader = new T.TextureLoader();
 function nature(file, repeat = true) {
   const texture = loader.load(`${BASE}nature13/` + file);

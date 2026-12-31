@@ -1,4 +1,5 @@
 import {estateGrove} from './vegetation.js';
+import { ASSET_BASE } from './assetBase.js';
 import {marketCollision} from './market240.js';
 import {addRural, enhanceOutskirtsMaterials} from './outdoor240.js';
 import { Group, InstancedMesh, Matrix4, Mesh } from 'three';
@@ -70,14 +71,14 @@ export function scenery({scene, world, loader, lite, mobile, refresh}) {
       const request = current = new AbortController();
       if (status) status.textContent = '加载中…';
       try {
-        const fetches = [fetch(import.meta.env.BASE_URL + file, {signal:request.signal})];
-        if (manifestFile) fetches.push(fetch(import.meta.env.BASE_URL + manifestFile, {signal:request.signal}));
+        const fetches = [fetch(ASSET_BASE + file, {signal:request.signal})];
+        if (manifestFile) fetches.push(fetch(ASSET_BASE + manifestFile, {signal:request.signal}));
         const responses = await Promise.all(fetches);
         for (const r of responses) if (!r.ok) throw Error(r.url + ' HTTP ' + r.status);
         const data = await responses[0].arrayBuffer();
         const manifest = manifestFile ? await responses[1].json() : null;
         if (current !== request) return;
-        const {scene:pack} = await loader.parseAsync(data, import.meta.env.BASE_URL);
+        const {scene:pack} = await loader.parseAsync(data, ASSET_BASE);
         if (current !== request) return disposePack(pack);
         const bars = new Group();
         if (manifest) {

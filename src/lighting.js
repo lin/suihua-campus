@@ -14,6 +14,7 @@ import {
 import relief from './data/satellite_camera.json';
 import layout from './data/layout_overrides.json';
 import * as T from 'three';
+import { ASSET_BASE } from './assetBase.js';
 
 // Assign one lighting value per connected pane. Adjacent panes share a room seed.
 function classrooms(geometry,study) {
@@ -762,7 +763,7 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
 
   // Three automatically convolves the linear panorama into roughness-dependent PMREM levels.
   // Keep the photographic dome independent so its weather animation never rebakes the probe.
-  const base = import.meta.env.BASE_URL;
+  const base = ASSET_BASE;
   if (useHDR) new RGBELoader().load(`${base}campus-sky.hdr`, hdr => {
     hdr.mapping = T.EquirectangularReflectionMapping;
     scene.environment = hdr;

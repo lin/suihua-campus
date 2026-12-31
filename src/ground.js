@@ -1,4 +1,5 @@
 import * as T from 'three';
+import { ASSET_BASE } from './assetBase.js';
 import relief from './data/satellite_camera.json';
 
 // Optional eye-level inspection positions. Coordinates here are project X,Y,feet Z.
@@ -298,7 +299,7 @@ export function groundFinish(campus,renderer){
   const mask=siteMask();
   const tinted = new WeakSet();
   const anisotropy=Math.min(8,renderer.capabilities.getMaxAnisotropy());
-  const g3PatchTex=new T.TextureLoader().load(`${import.meta.env.BASE_URL}textures/g3_plaza_patches142.webp`);
+  const g3PatchTex=new T.TextureLoader().load(`${ASSET_BASE}textures/g3_plaza_patches142.webp`);
   g3PatchTex.colorSpace=T.NoColorSpace;
   g3PatchTex.wrapS=T.ClampToEdgeWrapping;
   g3PatchTex.wrapT=T.ClampToEdgeWrapping;
