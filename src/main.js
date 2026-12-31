@@ -63,8 +63,8 @@ const renderer = new THREE.WebGLRenderer({
   antialias: true,
   powerPreference: isMobileDevice ? "default" : "high-performance",
 });
-const hdr = renderer.extensions.has("EXT_color_buffer_float") || renderer.extensions.has("EXT_color_buffer_half_float");
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
+const hdr = !isMobileDevice && (renderer.extensions.has("EXT_color_buffer_float") || renderer.extensions.has("EXT_color_buffer_half_float"));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobileDevice ? 1.25 : 1.5));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -635,7 +635,9 @@ gltfLoader.load(
       if (contextLost) return;
       clearTimeout(slowLoad);
       loadingRetry.hidden = true;
-      await Promise.race([studentReady, new Promise(resolve => setTimeout(resolve, 1500))]);
+      if (!isMobileDevice) {
+        await Promise.race([studentReady, new Promise(resolve => setTimeout(resolve, 1500))]);
+      }
       worldReady = true;
       if (!groundView || urlCamera) syncUrlState(true);
       setTimeout(async () => {
