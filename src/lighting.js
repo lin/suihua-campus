@@ -783,7 +783,7 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
   applyState();
 
   const setup = campus=>{
-    installContact(campus,power);
+    if (!isMobile) installContact(campus,power);
     const lamps=[];
     const atlas=new T.TextureLoader().load(`${base}glass17.webp`);
     atlas.colorSpace=T.SRGBColorSpace;
@@ -1448,7 +1448,7 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
       aura.setMatrixAt(i,_mat4);
     });
     glow.add(lines,aura);
-    updateUplights=installFacadeUplights(campus,glow,map,power);
+    updateUplights=installFacadeUplights(campus,glow,map,power,isMobile);
     applyState();
   };
 

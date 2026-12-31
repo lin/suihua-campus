@@ -246,7 +246,7 @@ function floodlightGeometry() {
  *
  * Returns an update(lit) callback for applyState().
  */
-export function installFacadeUplights(campus, glowGroup, softDiskTex, powerUniform) {
+export function installFacadeUplights(campus, glowGroup, softDiskTex, powerUniform, isMobile = false) {
   // --- 1. Physical ground floodlight housings (always visible, compact charcoal fixtures) ---
   const fixtureGroup = new T.Group();
   fixtureGroup.name = 'FacadeFloodlightFixtures';
@@ -365,7 +365,8 @@ export function installFacadeUplights(campus, glowGroup, softDiskTex, powerUnifo
     glowGroup.add(sp);
   }
 
-  // --- 2. Localized GLSL Wall-Washer Shader Injection ---
+  // --- 2. Localized GLSL Wall-Washer Shader Injection (desktop only; avoids 20-30s mobile shader compile stall) ---
+  if (!isMobile) {
   const artBlock = glslList(ART_UPLIGHTS);
   const artSouthBlock = glslList(ART_UPLIGHTS_S);
   const g1Block = glslList(G1_UPLIGHTS);
@@ -432,6 +433,7 @@ export function installFacadeUplights(campus, glowGroup, softDiskTex, powerUnifo
     };
     m.needsUpdate = true;
   });
+  }
 
   return function updateUplights(lit) {
     poolWhiteMat.opacity = lit * 0.24;

@@ -37,6 +37,12 @@ export function scenery({scene, world, loader, lite, mobile, refresh}) {
     const file = entry.model;
     const manifestFile = entry.manifest;
     const input = document.getElementById('show-' + key);
+    if (mobile && (key === 'flowers' || key === 'bikes')) {
+      const label = input?.closest('label');
+      if (label) label.style.display = 'none';
+      if (input) input.checked = false;
+      continue;
+    }
     const status = input?.parentElement?.querySelector('small') ?? null;
     const pref = 'suihua.scenery.' + (mobile ? 'mobile.' : 'desktop.') + key;
     const size = status?.dataset?.[lite ? 'lite' : 'full'] ?? '';

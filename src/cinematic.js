@@ -75,7 +75,7 @@ const display = gaussian + `
 `;
 
 export function cinematic(renderer,scene,camera,_roots,mobile,hdr) {
-  const prepare=surfaceQueue(scene);
+  const prepare=mobile ? () => {} : surfaceQueue(scene);
   if(!hdr) return () => { prepare(); renderer.render(scene,camera); };
 
   const maxSamples = renderer.capabilities.isWebGL2 ? renderer.capabilities.maxSamples : 0;
