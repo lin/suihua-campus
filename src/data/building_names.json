@@ -1,0 +1,119 @@
+{
+  "_说明": "面向用户展示的校园建筑与场地正式名称。key 对应 layout_overrides.json 或场景逻辑标识，displayName 为正式展示名，aliases 保留原名称与常用别称。",
+  "buildings": {
+    "main_teaching_building": {
+      "displayName": "主教学楼",
+      "aliases": ["高一教学楼", "高一楼"]
+    },
+    "art_building": {
+      "displayName": "艺术楼",
+      "aliases": ["艺术楼"]
+    },
+    "auditorium": {
+      "displayName": "演播厅",
+      "aliases": ["报告厅", "艺术楼报告厅"]
+    },
+    "G3_Teaching": {
+      "displayName": "高三教学楼",
+      "aliases": ["高三楼"]
+    },
+    "G3_Tech_Connector": {
+      "displayName": "高三连廊",
+      "aliases": ["高三—实验楼连廊", "高三—科技楼连廊"]
+    },
+    "Tech_Review_Main": {
+      "displayName": "实验楼",
+      "aliases": ["科技楼", "科技楼主楼"]
+    },
+    "Tech_Review_Front": {
+      "displayName": "实验楼东翼",
+      "aliases": ["科技楼东侧翼楼"]
+    },
+    "Tech_Library_Connector": {
+      "displayName": "实验楼图书馆连接楼",
+      "aliases": ["科技楼图书馆连接楼"]
+    },
+    "Library": {
+      "displayName": "图书馆",
+      "aliases": ["图书馆", "校史陈列馆"]
+    },
+    "AudioVisual_Bldg": {
+      "displayName": "阶梯教室",
+      "aliases": ["电教楼", "电教馆"]
+    },
+    "Gymnasium": {
+      "displayName": "体育馆",
+      "aliases": ["体育训练馆"]
+    },
+    "G3_Dorm": {
+      "displayName": "高三寝室",
+      "aliases": ["高三寝室楼"]
+    },
+    "G1_Dorm": {
+      "displayName": "高一寝室",
+      "aliases": ["高一寝室楼"]
+    },
+    "Student_Teacher_Canteen": {
+      "displayName": "餐厅附楼",
+      "aliases": ["学生教师餐厅", "教师餐厅"]
+    },
+    "Large_Canteen": {
+      "displayName": "大食堂",
+      "aliases": ["第一食堂", "学生第一餐厅", "学生第一餐厅（二层）"]
+    },
+    "Supermarket": {
+      "displayName": "校园超市",
+      "aliases": ["超市红顶楼", "校园超市（二层）", "超市"]
+    },
+    "Canteen_NorthAnnex": {
+      "displayName": "食堂北侧小楼",
+      "aliases": ["食堂北侧小楼"]
+    },
+    "Utility_Bathhouse": {
+      "displayName": "热水房 / 浴池",
+      "aliases": ["水房浴池", "两层小楼", "热水房"]
+    },
+    "Boiler_Annex": {
+      "displayName": "锅炉房",
+      "aliases": ["锅炉房"]
+    },
+    "RedAnnex": {
+      "displayName": "红顶矮房",
+      "aliases": ["红顶矮房"]
+    },
+    "G3_Restroom": {
+      "displayName": "高三公厕",
+      "aliases": ["高一寝室旁公厕", "北侧公厕"]
+    },
+    "G1_Restroom": {
+      "displayName": "高一公厕",
+      "aliases": ["操场旁公厕", "南侧公厕"]
+    }
+  },
+  "landmarks": {
+    "main_gate": {
+      "displayName": "正门",
+      "aliases": ["南门", "大门"]
+    },
+    "north_gate": {
+      "displayName": "北门",
+      "aliases": ["后门"]
+    },
+    "sculpture_plaza": {
+      "displayName": "雕塑广场",
+      "aliases": ["中心雕塑广场", "中心广场", "帆船雕塑广场"]
+    },
+    "basketball_zone": {
+      "displayName": "篮球场",
+      "aliases": ["篮球场"]
+    },
+    "track_field": {
+      "displayName": "运动场",
+      "aliases": ["400米运动场", "操场", "田径场"]
+    },
+    "flags": {
+      "displayName": "旗杆",
+      "aliases": ["升旗台"]
+    }
+  }
+}

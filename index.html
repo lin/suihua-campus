@@ -3,25 +3,31 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-    <title>绥化市第一中学 · 3D 校园漫步</title>
+    <title>绥化一中 · 重返2006</title>
     <link rel="stylesheet" href="/src/style.css" />
   </head>
   <body>
     <div id="canvas-container"></div>
 
     <nav id="weather" aria-label="顶部工具栏">
-      <button id="screenshot-btn" type="button" aria-label="高清截屏" title="导出高清渲染图（无按钮、无人物）">
-        <svg class="shot-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>
-        <span id="screenshot-label">截屏</span>
-      </button>
-      <button id="env-toggle" type="button" aria-expanded="false" aria-pressed="false" aria-controls="env-panel" data-time-phase="day">
+      <div id="tour-controls">
+        <button id="tour-toggle" type="button" title="从正门开始纸飞机巡游（T）" disabled>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M2 10 22 2l-8 20-3-9 7-7-9 6z"/></svg>
+          <span>自动巡游</span>
+        </button>
+        <button id="tour-stop" type="button" aria-label="结束巡游，接管飞行" title="手动接管（Esc）" hidden>×</button>
+      </div>
+      <button id="env-toggle" title="时间设置" type="button" aria-expanded="false" aria-pressed="false" aria-controls="env-panel" data-time-phase="day">
         <span class="env-icon" id="env-trigger-icon" aria-hidden="true"></span>
         <span id="env-trigger-text">12:30</span>
         <svg class="env-caret" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
       </button>
+      <button id="more-toggle" type="button" aria-label="更多操作" title="更多操作" aria-expanded="false" aria-controls="more-menu">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></svg>
+      </button>
     </nav>
 
-    <section id="env-panel" aria-label="时间调节" hidden>
+    <section id="env-panel" aria-label="时间设置" hidden>
       <div class="env-section">
         <div class="env-row-head">
           <div class="env-time-display">
@@ -38,93 +44,82 @@
         </div>
       </div>
     </section>
-    <button id="seat-prompt" type="button" hidden></button>
-    <button id="bball-prompt" type="button" hidden></button>
 
-    <!-- Basketball Mini-Game HUD (Light Mode, shown on courts or while holding ball) -->
-    <div id="bball-hud" hidden>
-      <div class="bball-row">
-        <span class="bball-icon" aria-hidden="true">🏀</span>
-        <strong id="bball-score">0 分 (0/0)</strong>
-        <span id="bball-streak" class="bball-pill">自由投篮</span>
-        <span id="bball-dist" class="bball-dist">中距离</span>
-      </div>
-      <div class="bball-actions">
-        <button id="bball-shoot-btn" class="bball-btn bball-btn-primary" type="button" hidden>按住投篮 (J)</button>
-        <button id="bball-drop-btn" class="bball-btn" type="button" hidden>放球 (B)</button>
-      </div>
-      <div id="bball-meter-wrap" class="bball-meter-wrap" hidden>
-        <div class="bball-meter-track">
-          <div class="bball-meter-sweet" aria-hidden="true"></div>
-          <div id="bball-meter-fill" class="bball-meter-fill"></div>
+    <section id="more-menu" aria-label="更多操作" hidden>
+      <button id="screenshot-btn" class="more-menu-item" type="button" title="导出高清渲染图（无按钮、无人物）">
+        <span id="screenshot-label">截屏</span>
+        <span class="more-menu-meta">高清图</span>
+      </button>
+      <button id="menu-share-btn" class="more-menu-item" type="button">
+        <span>复制机位链接</span>
+        <span id="menu-share-state" class="more-menu-meta">分享</span>
+      </button>
+      <div class="more-menu-row" role="group" aria-label="切换画质">
+        <span class="more-menu-label">切换画质</span>
+        <div class="quality-toggle">
+          <button id="quality-lite-btn" class="quality-seg" type="button" data-quality="lite" aria-pressed="false">轻量</button>
+          <button id="quality-standard-btn" class="quality-seg" type="button" data-quality="standard" aria-pressed="false">标准</button>
         </div>
-        <span class="bball-meter-hint">松手投篮 · 绿区空心</span>
       </div>
-    </div>
-    <div id="bball-toast" hidden role="status" aria-live="polite"></div>
+      <button id="menu-view-btn" class="more-menu-item" type="button">
+        <span>切换视角</span>
+        <span id="menu-view-state" class="more-menu-meta">第三人称 · V</span>
+      </button>
+      <button id="menu-reset-btn" class="more-menu-item" type="button">
+        <span>回到正门</span>
+        <span class="more-menu-meta">R</span>
+      </button>
+    </section>
 
-    <!-- Desktop Frosted HUD (Hidden on Portrait / Mobile) -->
+    <!-- Desktop Minimal HUD (Hidden on Portrait / Mobile) -->
     <div id="hud">
       <div class="hud-header">
-        <span class="hud-title">绥化一中<span class="hud-title-sep" aria-hidden="true">·</span><span class="hud-title-sub">2006年仲夏</span></span>
+        <span class="hud-title">绥化一中<span class="hud-title-sep" aria-hidden="true">·</span><span class="hud-title-sub">2006</span></span>
+        <button id="hud-help-toggle" type="button" aria-label="键盘操作说明" title="操作说明" aria-expanded="false" aria-controls="hud-keys">?</button>
       </div>
-      <div class="hud-keys" aria-label="键盘操作">
+      <div id="hud-keys" class="hud-keys" aria-label="键盘操作" hidden>
         <div class="hud-keys-row">
           <span class="hud-key-item"><span class="kbd-group"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span><span>移动</span></span>
           <span class="hud-key-item"><kbd>Shift</kbd><span>加速</span></span>
           <span class="hud-key-item"><kbd>Space</kbd><span id="space-action">跳跃</span></span>
         </div>
         <div class="hud-keys-row">
-          <span class="hud-key-item">按<kbd>F</kbd><span id="flight-action">飞行</span></span>
+          <span class="hud-key-item"><kbd>F</kbd><span id="flight-action">纸飞机</span></span>
           <span class="hud-key-item" id="descend-key" style="display:none"><kbd>C</kbd><span>下降</span></span>
-          <span class="hud-key-item" id="grip-key"><kbd>G</kbd><span>爬墙 / 摆荡</span></span>
+          <span class="hud-key-item"><kbd>T</kbd><span>巡游</span></span>
           <span class="hud-key-item"><kbd>V</kbd><span>视角</span></span>
           <span class="hud-key-item"><kbd>R</kbd><span>重置</span></span>
         </div>
       </div>
     </div>
 
-    <!-- Mobile / Portrait Compact Top Pill Bar -->
-    <div id="mobile-topbar">
-      <div class="mobile-title-pill">
-        <span class="hud-dot"></span>
-        <span>绥化一中 3D</span>
-        <span id="mobile-fly-badge" class="hud-badge" style="display:none;background:#dbeafe;color:#1d4ed8;">飞行</span>
-      </div>
-      <div class="mobile-top-actions">
-        <button id="m-btn-court" class="mobile-pill-btn" type="button">球场</button>
-        <button id="m-btn-view" class="mobile-pill-btn" type="button">视角</button>
-        <button id="m-btn-reset" class="mobile-pill-btn" type="button">重置</button>
-      </div>
-    </div>
-
-    <!-- Mobile / Portrait Touch Controls (Floating Left Stick + Right Action Cluster) -->
+    <!-- Mobile / Portrait Touch Controls (Minimal Left Stick + Right 2-Button Cluster) -->
     <div id="mobile-controls">
       <div id="joy-zone">
         <div id="joy-base">
           <div id="joy-knob"></div>
         </div>
-        <span class="joy-hint">拖动移动 · 推满奔跑</span>
       </div>
 
       <div id="touch-actions">
-        <button id="m-btn-grip" class="touch-action-btn touch-btn-md" type="button" aria-label="按住攀爬或摆荡">
-          <span class="touch-icon">↗</span>
-          <span class="touch-label">攀 / 荡</span>
-        </button>
         <button id="m-btn-down" class="touch-action-btn touch-btn-sm" type="button" style="display:none;">
           <span class="touch-icon">↓</span>
           <span class="touch-label">下降</span>
         </button>
         <button id="m-btn-fly" class="touch-action-btn touch-btn-md" type="button">
           <span class="touch-icon">✈</span>
-          <span id="m-fly-label" class="touch-label">飞行</span>
+          <span id="m-fly-label" class="touch-label">纸飞机</span>
         </button>
         <button id="m-btn-jump" class="touch-action-btn touch-btn-lg" type="button">
           <span id="m-jump-icon" class="touch-icon">↑</span>
           <span id="m-jump-label" class="touch-label">跳跃</span>
         </button>
       </div>
+    </div>
+
+    <!-- Tour Nearby Building Label (Bottom-Left, visible only during auto tour) -->
+    <div id="tour-landmark" aria-live="polite" hidden>
+      <span id="tour-landmark-name"></span>
     </div>
 
     <!-- Lettering uses the same outlines as the campus entrance plaque. -->

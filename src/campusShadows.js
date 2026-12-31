@@ -79,7 +79,7 @@ export function campusShadows(scene, sun, mobile, actors) {
 
   // Snap in the sun's image plane, not along campus axes. Keep the near
   // footprint over the ground even when the camera climbs above the roofs.
-  return (dt, feet, dir, ready, playing) => {
+  return (dt, feet, dir, ready, playing, invalidate = false) => {
     const center = sun.target.position;
     center.set(feet.x, T.MathUtils.clamp(feet.y, 0, 18), feet.z);
     right.crossVectors(sun.shadow.camera.up, dir).normalize();
@@ -88,6 +88,10 @@ export function campusShadows(scene, sun, mobile, actors) {
     snap(center, up);
     sun.position.copy(center).addScaledVector(dir, 130);
     if (!far || !ready) return;
+    if (invalidate) {
+      far.shadow.intensity = 0;
+      cachedDir.set(0, 0, 0);
+    }
 
     // Do not draw a second campus every frame during time playback or dragging.
     if (!pendingDir.equals(dir)) {

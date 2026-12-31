@@ -9,8 +9,9 @@ const vertexShader = `
 
 const common = `
   varying vec2 uv0;
-  uniform sampler2D colorTex, glowTex;
+  uniform sampler2D colorTex, glowTex, glowWideTex, aoTex;
   uniform vec2 pixel, stepUV;
+  uniform float aoStrength, bloomStrength, wideBloomStrength, vignetteStrength, gradeStrength;
 `;
 
 const bright = `
@@ -41,7 +42,32 @@ const gaussian = `
 const display = gaussian + `
   void main(){
     vec3 c=texture2D(colorTex,uv0).rgb;
-    gl_FragColor=vec4(c+.052*blur(uv0),1.);
+    if (aoStrength > 0.001) {
+      float ao = texture2D(aoTex, uv0).r;
+      // Preserve bright sunlit highlights so GTAO deepens corners/shadows without graying out sunny areas
+      float lum = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      float sunProtect = smoothstep(0.35, 1.35, lum);
+      float effAo = mix(aoStrength, aoStrength * 0.25, sunProtect);
+      c *= mix(1.0, ao, effAo);
+    }
+    vec3 glowCol = bloomStrength * blur(uv0);
+    if (wideBloomStrength > 0.001) {
+      glowCol += wideBloomStrength * texture2D(glowWideTex, uv0).rgb;
+    }
+    c += glowCol;
+    if (gradeStrength > 0.001) {
+      // Bright, airy sunlight lift + gentle filmic vibrance to counter AgX's neutral midtone roll-off
+      c *= 1.0 + 0.14 * gradeStrength;
+      float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+      c = mix(vec3(l), c, 1.0 + 0.14 * gradeStrength);
+      c = max(c, vec3(0.0));
+    }
+    if (vignetteStrength > 0.001) {
+      vec2 p = uv0 * 2.0 - 1.0;
+      float vig = 1.0 - vignetteStrength * dot(p, p);
+      c *= clamp(vig, 0.85, 1.0);
+    }
+    gl_FragColor=vec4(c,1.);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
     #include <dithering_fragment>
@@ -53,7 +79,7 @@ export function cinematic(renderer,scene,camera,_roots,mobile,hdr) {
   if(!hdr) return () => { prepare(); renderer.render(scene,camera); };
 
   const maxSamples = renderer.capabilities.isWebGL2 ? renderer.capabilities.maxSamples : 0;
-  const samples = Math.min(mobile ? 2 : 4, maxSamples);
+  const samples = Math.min(2, maxSamples);
   const target = (depthBuffer=false, msaa=0) => new T.WebGLRenderTarget(1,1,{
     type:T.HalfFloatType, depthBuffer, samples:msaa
   });
@@ -61,7 +87,12 @@ export function cinematic(renderer,scene,camera,_roots,mobile,hdr) {
 
   const pixel=new T.Vector2(), stepUV=new T.Vector2();
   const uniforms={
-    pixel, stepUV, colorTex:null, glowTex:null
+    pixel, stepUV, colorTex:null, glowTex:null, glowWideTex:null, aoTex:null,
+    aoStrength: 0.0,
+    bloomStrength: 0.052,
+    wideBloomStrength: 0.0,
+    vignetteStrength: 0.0,
+    gradeStrength: 0.0,
   };
   for(const key in uniforms) uniforms[key]={value:uniforms[key]};
 
@@ -113,31 +144,5 @@ export function cinematic(renderer,scene,camera,_roots,mobile,hdr) {
 
   // Compile against the same linear target used in play. Include off-camera
   // and seasonal variants before handing control to the player.
-  draw.warm = async () => {
-    prepare();
-    renderer.setRenderTarget(world);
-    let work;
-    try { work = renderer.compileAsync(scene, camera); }
-    finally { renderer.setRenderTarget(null); }
-    await work;
-    // Program compilation alone leaves texture uploads, vertex arrays and
-    // driver pipelines until their first draw. Prime off-screen batches once.
-    const tiny = target(true, 0);
-    const culled = [];
-    scene.traverseVisible(obj => {
-      if(obj.frustumCulled && (obj.isMesh || obj.isPoints || obj.isLine)){
-        culled.push(obj);
-        obj.frustumCulled = false;
-      }
-    });
-    try {
-      renderer.setRenderTarget(tiny);
-      renderer.render(scene, camera);
-    } finally {
-      renderer.setRenderTarget(null);
-      for(const obj of culled) obj.frustumCulled = true;
-      tiny.dispose();
-    }
-  };
   return draw;
 }

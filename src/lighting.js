@@ -1,5 +1,6 @@
 import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import {installContact} from './contact.js';
+import {installFacadeUplights} from './facadeUplights.js';
 import {
   envUniforms,
   evaluateAtmosphere,
@@ -52,6 +53,9 @@ function classrooms(geometry,study) {
 // Eight views of the actual campus, packed two per row by bake_reflections.py.
 // Project into a local sphere to compensate for distance from the capture point.
 function glazing(material, atlas, power, room, sunDir) {
+  const library=material.name==='Mat_LibraryGlass277';
+  const dormDoor=material.name==='Mat_DormDoorGlass277';
+  const guardGlass=material.name==='Mat_GateGuardGlass301';
   const southGlass=material.name==='Mat_SouthGlass36';
   const mainGreen=southGlass || material.name==='Mat_MainGreen23';
   const artGreen=/^Mat_(Art_DarkGlass|Curtain_Glass)$/.test(material.name);
@@ -63,9 +67,17 @@ function glazing(material, atlas, power, room, sunDir) {
     if(artGreen) material.color.setRGB(.0664,.1650,.1494);
     else material.color.setRGB(.0193,.1509,.1175);
   }
+  if(guardGlass){
+    material.roughness=.05;
+    material.metalness=.08;
+    material.envMapIntensity=.42;
+    material.color.setRGB(.022,.030,.034);
+  }
   const entry=material.name==='Mat_EntryGlass17';
-  const doorGlass=/^Mat_(EntryGlass17|G1DoorGlass|SeniorDoorGlass)$/.test(material.name);
-  material.customProgramCacheKey=()=>southGlass?'south152':mainGreen?'mainGreen152':doorGlass?'doorGlass188':artGreen?'artGreen147':room?'class15':'lobby14';
+  const doorGlass=dormDoor || /^Mat_(EntryGlass17|G1DoorGlass|SeniorDoorGlass)$/.test(material.name);
+  // Prevent back faces of 2 cm thick opaque glass boxes from z-fighting with front faces at night.
+  if(room || green || guardGlass) material.side=T.FrontSide;
+  material.customProgramCacheKey=()=>guardGlass?'guard301':dormDoor?'dorm277':library?'library277':southGlass?'south152':mainGreen?'mainGreen152':doorGlass?'doorGlass188':artGreen?'artGreen147':room?'class15':'lobby14';
   material.onBeforeCompile=shader=>{
     shader.uniforms.evening=power;
     shader.uniforms.siteReflection={value:atlas};
@@ -218,12 +230,26 @@ function glazing(material, atlas, power, room, sunDir) {
         }
         N=normalize(N + Tg*(w1*warp+tilt.x) + Bg*(w2*warp*.75+tilt.y));
       }
+      // Each pane of the library fanlight reflects a slightly different part of the courtyard.
+      if(${library?'true':'false'}){
+        vec2 pane=vec2(floor((glassPoint.x+116.735)/.848),step(7.39,glassPoint.y)+step(9.85,glassPoint.y)+step(11.81,glassPoint.y));
+        vec2 tilt=vec2(gHash21(pane+3.5),gHash21(pane+17.2))-.5;
+        N=normalize(N+vec3(tilt*.026,0.));
+      }
       vec3 R=reflect(-V,N);
       vec3 probe;
       float row;
       float influence=0.;
       float radius=54.;
-      if(glassPoint.x < -73. && glassPoint.x > -175. && glassPoint.z < -114. && glassPoint.z > -134.){
+      if(${dormDoor?'true':'false'}){
+        probe=glassPoint;
+        row=7.;
+        influence=.87*smoothstep(.45,.92,abs(N.x));
+      }else if(${guardGlass?'true':'false'}){
+        probe=glassPoint;
+        row=0.;
+        influence=.92*smoothstep(.25,.85,abs(N.x)+abs(N.z));
+      }else if(glassPoint.x < -73. && glassPoint.x > -175. && glassPoint.z < -114. && glassPoint.z > -134.){
         row=6.;
         probe=vec3(-126.5,3.2,-121.);
         influence=.79*smoothstep(.4,.93,abs(N.z));
@@ -274,7 +300,27 @@ function glazing(material, atlas, power, room, sunDir) {
         float dusk=4.*evening*(1.-evening);
         vec3 reflected=envRaw*mix(vec3(.04,.074,.13),vec3(.85,.98,1.08),sun);
         float blend=influence*(.29+.47*fresnel)*(.55+.45*sun);
-        if(${doorGlass?'true':'false'}){
+        if(${guardGlass?'true':'false'}){
+          // Photorealistic recessed guardhouse window glass: shaded neutral interior with parallax depth
+          // + crisp Fresnel sky/cloud/campus reflection + subtle sun specular & warm evening lamp glow.
+          vec3 inRayG=normalize(glassPoint-cameraPosition);
+          float hPosG=glassPoint.z+inRayG.z*1.6;
+          float vPosG=glassPoint.y+inRayG.y*1.4;
+          float backWall=smoothstep(1.15,2.45,vPosG);
+          float sideShade=.78+.22*smoothstep(.1,.45,abs(fract(hPosG*.45)-.5));
+          vec3 guardInterior=mix(vec3(.014,.016,.017),vec3(.036,.038,.036),backWall*sideShade);
+          float ceilLamp=smoothstep(1.85,2.48,vPosG)*smoothstep(.15,.48,sideShade);
+          guardInterior+=mix(vec3(.010,.011,.012),vec3(.34,.25,.14),evening)*ceilLamp;
+          float skyElevG=clamp(R.y,0.,1.);
+          vec3 skyG=mix(vec3(.76,.85,.94),vec3(.24,.48,.78),pow(skyElevG,.55));
+          skyG=mix(skyG,vec3(.56,.60,.65),uOvercast*.75)*mix(vec3(.05,.08,.14),vec3(1.),sun);
+          vec3 envG=mix(envRaw*mix(vec3(.05,.08,.14),vec3(.88,.96,1.02),sun),skyG,smoothstep(-.04,.22,R.y)*.68);
+          vec3 sunUG=normalize(uSunDir);
+          float specG=pow(max(0.,dot(N,normalize(V+sunUG))),140.)*.45*sun*(1.-uOvercast*.85);
+          float reflW=clamp(.09+.52*fresnel5+.18*fresnel,0.,.68)*(.45+.55*sun);
+          reflected=mix(guardInterior,envG,reflW)+vec3(1.,.98,.94)*specG;
+          blend=influence*.90;
+        }else if(${doorGlass?'true':'false'}){
           // Photorealistic tempered entrance door glass: softly-lit shaded vestibule interior
           // (neither pitch-black nor bright) with subtle parallax inner wall/frame depth + Fresnel reflection.
           vec3 inRayD=normalize(glassPoint-cameraPosition);
@@ -392,6 +438,15 @@ function glazing(material, atlas, power, room, sunDir) {
             blend=influence*clamp(.60+.09*fresnel,0.,1.);
           }
         }
+        if(${library?'true':'false'}){
+          float upper=smoothstep(7.8,13.2,glassPoint.y);
+          vec3 sky=mix(vec3(.61,.77,.92),vec3(.14,.36,.65),smoothstep(.03,.80,R.y));
+          sky=mix(sky,vec3(.48,.54,.60),uOvercast);
+          vec3 view=mix(envRaw,sky,.36*smoothstep(.01,.40,R.y));
+          vec3 coat=mix(vec3(.16,.34,.61),vec3(.24,.53,.84),upper);
+          reflected=view*coat*(.065+.935*sun)*(.56+.33*upper+.55*fresnel);
+          blend=.59+.25*fresnel;
+        }
         outgoingLight=mix(outgoingLight,reflected,blend);
       }
       #include <opaque_fragment>
@@ -505,7 +560,7 @@ vec3 sPerturbNormal(vec3 N, vec3 pos, float h, float scale){
 }
 `;
 
-export const waterTime={value:0};
+export const waterTime={value:0}, fountainOn={value:0};
 
 export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) {
   let gateEnv, plazaEnv;
@@ -514,21 +569,43 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
   scene.add(glow);
   const map=softDisk();
   const options={map,transparent:true,depthWrite:false,blending:T.AdditiveBlending,fog:false};
-  const halo=new T.SpriteMaterial({...options,color:0xffdf99});
-  const pool=new T.MeshBasicMaterial({...options,color:0xffbf65,fog:true});
-  const view=new URLSearchParams(location.search).get("ground");
-  const initMode=['fixture','study','tubes','spill','night','nightTrees'].includes(view)?2:['dusk','amber','sunset','glow28'].includes(view)?1:0;
+  const halo=new T.SpriteMaterial({...options,color:0xeaf2ff});
+  const pool=new T.MeshBasicMaterial({...options,color:0xdbeaff,fog:true});
+  const waterHaloMat=new T.SpriteMaterial({...options,color:0xffb848,opacity:0});
+  const waterHalo=new T.Sprite(waterHaloMat);
+  waterHalo.scale.setScalar(0.95);
+  waterHalo.position.set(-177.55, 4.81, -133.90);
+  const waterRoomLight=new T.PointLight(0xffa430, 0, 10.5, 1.65);
+  waterRoomLight.position.set(-177.55, 4.72, -133.90);
+  glow.add(waterHalo, waterRoomLight);
+  const urlParams = new URLSearchParams(location.search);
+  const view = urlParams.get("ground");
+  const initMode=['fixture','study','tubes','spill','night','nightTrees','nightArt','nightArtClose','nightGate','nightG1','nightG3Tech','nightTechGym','nightArcade','nightLibAv','nightG1South','nightArtSouth','nightWater'].includes(view)?2:['dusk','amber','sunset','glow28'].includes(view)?1:0;
+
+  function parseUrlMinutes(raw) {
+    if (!raw) return null;
+    const m = /^(\d{1,2}):(\d{2})$/.exec(raw.trim());
+    if (m) {
+      const h = Number(m[1]), min = Number(m[2]);
+      if (h >= 0 && h <= 23 && min >= 0 && min <= 59) return h * 60 + min;
+      if (h === 24 && min === 0) return 0;
+    }
+    const num = Number(raw);
+    if (Number.isFinite(num) && num >= 0 && num < 24) return Math.round(num * 60) % 1440;
+    return null;
+  }
 
   const skyDome = createSkyDome(scene);
   const precip = createPrecipitation(scene, isMobile);
 
+  const urlMinutes = parseUrlMinutes(urlParams.get("t"));
   const state = {
-    minutes: initMode === 2 ? 1230 : initMode === 1 ? 1150 : 750, // 20:30 / 19:10 / 12:30
+    minutes: urlMinutes ?? (initMode === 2 ? 1230 : initMode === 1 ? 1150 : 750), // 20:30 / 19:10 / 12:30
     weather: 'clear', // 'clear' | 'overcast' | 'precip'
     playing: false,
   };
 
-  let globe, lane, arcade;
+  let globe, lane, arcade, waterBulb, updateUplights;
   let currentAtmo = evaluateAtmosphere(state.minutes, 'summer', state.weather);
 
   const TIME_PHASE_ICONS = {
@@ -583,6 +660,7 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
     envUniforms.uSunDir.value.copy(a.trueSun);
     envUniforms.uSunElev.value = a.sinElev;
     envUniforms.uSnow.value = a.snow;
+    fountainOn.value = Number(state.minutes >= 360 && state.minutes < 1080 && a.snow < .5);
     envUniforms.uWet.value = a.wet;
     envUniforms.uOvercast.value = a.cloudiness;
     envUniforms.uEvening.value = a.lampPower;
@@ -604,14 +682,16 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
     const basinDayScale = T.MathUtils.lerp(0.18, 1.0, a.dayFactor) * (1 - a.cloudiness * 0.28);
     for(const material of craftedMetals){
       const steel=material.name.startsWith('Gate88') || material.name==='Gate121Satin';
-      const isSculptBronze=material.name==='SailBronze19' || material.name==='金属圆环.001';
+      const isSculptBronze=material.name==='SailBronze19';
       const isSculptGull=material.name==='SailGulls19';
-      const isSculptGranite=material.name==='Grey Cartago 03 - Charcoal.001';
+      const isSculptGranite=material.name==='SailStone29' || material.name==='SailTyre29';
       const isFountainBasin=material.name==='Mat_Plaza_basin26';
       const isYunPaint=/^Mat_YunPaint31_(Red|Yellow|Blue)$/.test(material.name);
       const isYunGold=material.name==='Mat_YunGold31';
       const isYun=isYunPaint || isYunGold;
-      const isSculpt=isSculptBronze || isSculptGull || isSculptGranite || isFountainBasin || isYun;
+      const isLifeGold=material.name==='Mat_Life242_Gold';
+      const isLifePaint=/^Mat_Life242_(Red|Yellow|Blue)$/.test(material.name);
+      const isSculpt=isLifeGold || isLifePaint || isSculptBronze || isSculptGull || isSculptGranite || isFountainBasin || isYun;
       const probe=(isSculpt ? plazaEnv : steel ? gateEnv : null) ?? scene.environment;
       if (probe !== material.envMap) {
         material.envMap=probe;
@@ -622,18 +702,22 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
       const isFaucetMetal=material.name==='Mat_FaucetMetal139';
       const isValveRed=material.name==='Mat_ValveRed139';
       const brass=/Gold_Text|GateInlay/.test(material.name);
-      const baseIntensity=isSculptGull?2.45:isYunGold?2.25:isSculptBronze?2.15:isSculptGranite?1.65:isYunPaint?1.40:isFountainBasin?1.05:steel?1.46:isWaterTank?0.74:isFaucetMetal?0.86:isWaterTray?0.58:isValveRed?0.42:brass?1.15:1.05;
+      const baseIntensity=isLifeGold?1.95:isLifePaint?1.10:isSculptGull?1.70:isYunGold?1.65:isSculptBronze?1.90:isSculptGranite?(material.name==='SailTyre29' ? 1.68 : 1.53):isYunPaint?1.04:isFountainBasin?1.05:steel?1.46:isWaterTank?0.74:isFaucetMetal?0.86:isWaterTray?0.58:isValveRed?0.42:brass?1.15:1.05;
       material.envMapIntensity=baseIntensity*(isFountainBasin ? basinDayScale : metalDayScale);
     }
 
     const lit = a.lampPower;
     glow.visible = lit > 0.02;
-    halo.opacity = lit * 0.15;
-    pool.opacity = lit * 0.18;
+    halo.opacity = lit * 0.22;
+    pool.opacity = lit * 0.21;
     power.value = lit;
-    if(arcade) arcade.emissive.set(0xfff5df).multiplyScalar(0.74 + lit * 2.1);
-    if(globe) globe.emissive.set(0xffdc94).multiplyScalar(0.22 + lit * 5.0);
-    if(lane) lane.emissive.set(0xffcc83).multiplyScalar(lit * 4.0);
+    if(arcade) arcade.emissive.set(0xf4f8ff).multiplyScalar(0.74 + lit * 2.1);
+    if(globe) globe.emissive.set(0xf2f7ff).multiplyScalar(0.25 + lit * 6.0);
+    if(lane) lane.emissive.set(0xedf4ff).multiplyScalar(lit * 4.5);
+    if(waterBulb) waterBulb.emissive.set(0xffb440).multiplyScalar(0.08 + lit * 8.5);
+    waterRoomLight.intensity = lit * 4.5;
+    waterHaloMat.opacity = lit * 0.52;
+    if(updateUplights) updateUplights(lit);
     syncUI();
   }
 
@@ -705,19 +789,13 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
     atlas.flipY=false;
     atlas.wrapS=T.RepeatWrapping;
     campus.traverse(({geometry,material})=>{
-      if(/^Mat_(Gold_Text|GateInlay23|WaterBrushed28|WaterTank139|WaterTray139|FaucetMetal139|ValveRed139|Chrome28|PhoneEnamel28|YunGold31|YunPaint31_(Red|Yellow|Blue))$/.test(material?.name)
+      if(/^Mat_(Gold_Text|GateInlay23|WaterBrushed28|WaterTank139|WaterTray139|FaucetMetal139|ValveRed139|Chrome28|PhoneEnamel28|Life242_(Red|Yellow|Blue|Gold)|YunGold31|YunPaint31_(Red|Yellow|Blue))$/.test(material?.name)
         && !craftedMetals.includes(material)) craftedMetals.push(material);
       if(/^Mat_YunPaint31_(Red|Yellow|Blue)$/.test(material?.name)){
         material.envMap=plazaEnv ?? scene.environment;
-        material.envMapIntensity=1.40;
-        material.metalness=0.12;
-        material.roughness=0.19;
-        if('clearcoat' in material){
-          material.clearcoat=0.72;
-          material.clearcoatRoughness=0.06;
-        }
-        if(material.normalScale) material.normalScale.set(0.06,0.06);
-        material.customProgramCacheKey=()=> 'yunPaint131b';
+        // Preserve individual V280 paint and clearcoat settings from the GLB.
+        material.envMapIntensity=1.04;
+        material.customProgramCacheKey=()=> 'yunPaint280';
         material.onBeforeCompile=shader=>{
           shader.vertexShader=`
             varying vec3 yWorldPos;
@@ -746,25 +824,22 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
             #include <roughnessmap_fragment>
             float rW=sFbm3(yWorldPos*1.25+vec3(5.2,1.9,3.1));
             float rBase=1.-smoothstep(1.00,1.32,yWorldPos.y);
-            roughnessFactor=clamp(mix(0.15,0.22,smoothstep(0.24,0.76,rW))+0.04*rBase,0.14,0.28);
+            roughnessFactor=clamp(roughnessFactor+0.035*(rW-0.5)+0.025*rBase,0.29,0.42);
           `)
           .replace('#include <normal_fragment_maps>',`
             #include <normal_fragment_maps>
             float yFade=1.-smoothstep(2.0,14.,distance(cameraPosition,yWorldPos));
             if(yFade>.01){
               float sheet=sNoise3(yWorldPos*1.8)*0.75+sNoise3(yWorldPos*5.0)*0.25;
-              normal=sPerturbNormal(normal,-vViewPosition,sheet,0.0038*yFade);
+              normal=sPerturbNormal(normal,-vViewPosition,sheet,0.0010*yFade);
             }
           `);
         };
       }
       if(material?.name==='Mat_YunGold31'){
         material.envMap=plazaEnv ?? scene.environment;
-        material.envMapIntensity=2.25;
-        material.metalness=0.94;
-        material.roughness=0.16;
-        if(material.normalScale) material.normalScale.set(0.08,0.08);
-        material.customProgramCacheKey=()=> 'yunGold131b';
+        material.envMapIntensity=1.65;
+        material.customProgramCacheKey=()=> 'yunGold280';
         material.onBeforeCompile=shader=>{
           shader.vertexShader=`
             varying vec3 ygWorldPos;
@@ -788,7 +863,7 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
           .replace('#include <roughnessmap_fragment>',`
             #include <roughnessmap_fragment>
             float gr=sNoise3(ygWorldPos*7.0);
-            roughnessFactor=clamp(0.13+0.06*gr,0.12,0.20);
+            roughnessFactor=clamp(roughnessFactor+0.04*(gr-0.5),0.23,0.30);
           `);
         };
       }
@@ -809,85 +884,50 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
           `);
         };
       }
-      if(material?.name==='SailBronze19' || material?.name==='金属圆环.001'){
-        const isRing=material.name==='金属圆环.001';
+      if(material?.name==='SailBronze19'){
         if(!craftedMetals.includes(material)) craftedMetals.push(material);
         material.envMap=plazaEnv ?? scene.environment;
-        material.envMapIntensity=isRing ? 1.95 : 2.15;
-        material.metalness=isRing ? 0.82 : 0.78;
-        material.roughness=isRing ? 0.27 : 0.30;
-        material.customProgramCacheKey=()=> isRing ? 'sailRing130b' : 'sailBronze219';
+        material.envMapIntensity=1.90;
+        material.metalness=.70;
+        material.roughness=.485;
+        material.customProgramCacheKey=()=> 'sailBronze245';
         material.onBeforeCompile=shader=>{
-          shader.vertexShader=`
-            varying vec3 sWorldPos;
-            varying vec3 sWorldNorm;
-          `+shader.vertexShader.replace('#include <begin_vertex>',`
-            #include <begin_vertex>
-            sWorldPos=(modelMatrix*vec4(position,1.)).xyz;
-            sWorldNorm=normalize(mat3(modelMatrix)*objectNormal);
-          `);
+          shader.vertexShader='varying vec3 sWorldPos;\n'+shader.vertexShader.replace('#include <begin_vertex>',
+            '#include <begin_vertex>\nsWorldPos=(modelMatrix*vec4(position,1.)).xyz;');
           shader.fragmentShader=`
             varying vec3 sWorldPos;
-            varying vec3 sWorldNorm;
             ${SCULPTURE_NOISE_GLSL}
           `+shader.fragmentShader
           .replace('#include <color_fragment>',`
             #include <color_fragment>
+            // Keep the dark seam, rubbed lips and broader wear baked into Color.
             vec3 sp=sWorldPos;
-            vec3 wn=normalize(sWorldNorm);
-            float macroPat=sFbm3(sp*.52+vec3(1.3,0.,2.7));
-            float midPat=sFbm3(sp*1.75+vec3(0.,macroPat*1.3,0.));
-            float streak=sin(sp.y*11.+sp.x*2.6+midPat*4.5)*.5+.5;
-            float patina=clamp(macroPat*.68+midPat*.32,0.,1.);
-            // Deep antique espresso-bronze base + warm copper-red inner arch + burnished edges
-            vec3 darkOx=vec3(.065,.038,.028);
-            vec3 warmCopper=vec3(.28,.135,.088);
-            vec3 burnished=vec3(.44,.30,.19);
-            float rubMask=smoothstep(.56,.86,patina)*(.65+.35*streak);
-            float edgeGleam=pow(clamp(wn.y*.78+max(0.,wn.x)*.42,0.,1.),1.9);
-            // Lighten the bronze sails while retaining the darker ring finish.
-            diffuseColor.rgb*=${isRing ? '.78' : '1.04'};
-            diffuseColor.rgb=mix(diffuseColor.rgb,darkOx,.38*(1.-patina));
-            diffuseColor.rgb=mix(diffuseColor.rgb,warmCopper,.26*smoothstep(.45,.76,midPat)*(1.-abs(wn.z)*.58));
-            diffuseColor.rgb=mix(diffuseColor.rgb,burnished,.30*rubMask+.22*edgeGleam);
-            ${isRing ? 'diffuseColor.rgb*=.76;' : ''}
-            // Subtle lower spray-zone darkening near pedestal
-            diffuseColor.rgb*=.82+.18*smoothstep(2.4,4.4,sp.y);
+            float age=sFbm3(sp*2.1+vec3(2.,.4,7.));
+            float marks=sNoise3(sp*vec3(12.,67.,12.));
+            float nearSail=1.-smoothstep(5.,26.,distance(cameraPosition,sp));
+            diffuseColor.rgb*=mix(vec3(.95,.96,1.),vec3(1.67,1.59,1.47),age);
+            diffuseColor.rgb*=1.+(marks-.5)*.16*nearSail;
+            diffuseColor.rgb*=.86+.14*smoothstep(2.4,4.4,sp.y);
           `)
           .replace('#include <roughnessmap_fragment>',`
             #include <roughnessmap_fragment>
-            float rMacro=sFbm3(sWorldPos*.72+vec3(4.1,2.3,1.7));
-            float rBrush=sin(sWorldPos.y*54.+sWorldPos.x*11.+rMacro*5.)*.5+.5;
-            float rDist=1.-smoothstep(6.,30.,distance(cameraPosition,sWorldPos));
-            // Silky forged bronze: burnished areas ~0.18, oxidized patina ~0.44
-            roughnessFactor=clamp(mix(.44,.18,smoothstep(.26,.76,rMacro))+(rBrush-.5)*.045*rDist,.16,.52);
-          `)
-          .replace('#include <metalnessmap_fragment>',`
-            #include <metalnessmap_fragment>
-            float mPat=sFbm3(sWorldPos*.72+vec3(4.1,2.3,1.7));
-            // Strong metallic identity: 0.68 in oxidized patches up to 0.90 on burnished ridges
-            metalnessFactor=clamp(mix(.68,.90,smoothstep(.28,.75,mPat)),.64,.92);
+            roughnessFactor=clamp(roughnessFactor+.22*(.5-age)+.08*(marks-.5)*nearSail,.35,.63);
           `)
           .replace('#include <normal_fragment_maps>',`
             #include <normal_fragment_maps>
-            float bFade=1.-smoothstep(4.,26.,distance(cameraPosition,sWorldPos));
-            if(bFade>.01){
-              // Broad hand-forged metal undulations (silky hammered sheet, not gritty stone)
-              float hammer=sNoise3(sWorldPos*2.6)*.62+sNoise3(sWorldPos*6.8)*.28+sNoise3(sWorldPos*16.)*.10;
-              float sheetWave=sin(sWorldPos.y*3.8+sWorldPos.x*1.4)*.24;
-              normal=sPerturbNormal(normal,-vViewPosition,hammer+sheetWave,.032*bFade);
-            }
+            float sheet=sNoise3(sp*7.6)+.20*marks;
+            normal=sPerturbNormal(normal,-vViewPosition,sheet,.007*nearSail);
           `);
         };
       }
       if(material?.name==='SailGulls19'){
         if(!craftedMetals.includes(material)) craftedMetals.push(material);
         material.envMap=plazaEnv ?? scene.environment;
-        material.envMapIntensity=2.45;
-        material.color.setRGB(.88,.89,.87);
-        material.metalness=.94;
-        material.roughness=.19;
-        material.customProgramCacheKey=()=> 'sailGulls130b';
+        material.envMapIntensity=1.70;
+        material.color.setRGB(.77,.756,.708);
+        material.metalness=.79;
+        material.roughness=.32;
+        material.customProgramCacheKey=()=> 'sailGulls245';
         material.onBeforeCompile=shader=>{
           shader.vertexShader='varying vec3 gWorldPos;\n'+shader.vertexShader.replace('#include <begin_vertex>',
             '#include <begin_vertex>\ngWorldPos=(modelMatrix*vec4(position,1.)).xyz;');
@@ -897,84 +937,53 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
           `+shader.fragmentShader
           .replace('#include <roughnessmap_fragment>',`
             #include <roughnessmap_fragment>
-            float gDist=1.-smoothstep(4.,24.,distance(cameraPosition,gWorldPos));
-            float brush=sin(gWorldPos.z*140.+gWorldPos.x*24.)*.5+.5;
-            roughnessFactor=clamp(.17+.06*brush*gDist+.025*(sNoise3(gWorldPos*2.5)-.5),.13,.28);
+            float gDist=1.-smoothstep(3.,16.,distance(cameraPosition,gWorldPos));
+            float brush=sNoise3(gWorldPos*vec3(17.,76.,76.));
+            roughnessFactor+=.09*(brush-.5)*gDist;
           `)
           .replace('#include <normal_fragment_maps>',`
             #include <normal_fragment_maps>
-            float gbFade=1.-smoothstep(3.,16.,distance(cameraPosition,gWorldPos));
-            if(gbFade>.01){
-              float gLine=sin(gWorldPos.z*120.+gWorldPos.y*16.)*.7+sNoise3(gWorldPos*8.)*.3;
-              normal=sPerturbNormal(normal,-vViewPosition,gLine,.007*gbFade);
-            }
+            normal=sPerturbNormal(normal,-vViewPosition,brush,.00052*gDist);
           `);
         };
       }
-      if(material?.name==='Grey Cartago 03 - Charcoal.001'){
+      if(material?.name==='SailTyre29' || material?.name==='SailStone29'){
+        // The joints follow the three individual slabs in the baked UVs.
+        const tyre=material.name==='SailTyre29';
         if(!craftedMetals.includes(material)) craftedMetals.push(material);
         material.envMap=plazaEnv ?? scene.environment;
-        material.envMapIntensity=1.65;
-        material.customProgramCacheKey=()=> 'sailGranite130';
-        material.onBeforeCompile=shader=>{
-          shader.vertexShader=`
-            varying vec3 pWorldPos;
-            varying vec3 pWorldNorm;
-          `+shader.vertexShader.replace('#include <begin_vertex>',`
-            #include <begin_vertex>
-            pWorldPos=(modelMatrix*vec4(position,1.)).xyz;
-            pWorldNorm=normalize(mat3(modelMatrix)*objectNormal);
-          `);
-          shader.fragmentShader=`
-            varying vec3 pWorldPos;
-            varying vec3 pWorldNorm;
-            ${SCULPTURE_NOISE_GLSL}
-          `+shader.fragmentShader
-          .replace('#include <map_fragment>',`
-            #include <map_fragment>
-            // Polished black granite cladding with crisp stone slab panel seams & fountain wet base
-            vec3 pp=pWorldPos;
-            float sideCoord=abs(pWorldNorm.z)>.5 ? pp.x : pp.z;
-            vec2 tileUV=vec2(sideCoord/.88, (pp.y-.20)/.72);
-            vec2 cell=floor(tileUV);
-            vec2 fTile=fract(tileUV);
-            float seamDist=min(min(fTile.x,1.-fTile.x)*.88, min(fTile.y,1.-fTile.y)*.72);
-            float isSide=1.-smoothstep(.65,.92,abs(pWorldNorm.y));
-            float seam=isSide*(1.-smoothstep(.005,.014,seamDist));
-            float tileTone=.92+.16*sHash3(vec3(cell,13.7));
-            float speck=sNoise3(pp*42.);
-            float wet=1.-smoothstep(.35,1.05,pp.y);
-            // Deep rich charcoal-black granite with subtle crystalline fleck
-            diffuseColor.rgb=(diffuseColor.rgb*.48+vec3(.018,.019,.022))*tileTone*(.92+.18*speck);
-            diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.008,.008,.010),seam*.85);
-            // Faint mineral/water streak near bottom fountain splash zone
-            float splash=wet*smoothstep(.55,.85,sNoise3(vec3(sideCoord*3.5,pp.y*2.,1.)));
-            diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*.62,wet*.45);
-            diffuseColor.rgb+=vec3(.018,.019,.021)*splash*.45;
-          `)
-          .replace('#include <roughnessmap_fragment>',`
-            #include <roughnessmap_fragment>
-            float rSideCoord=abs(pWorldNorm.z)>.5 ? pWorldPos.x : pWorldPos.z;
-            vec2 rF=fract(vec2(rSideCoord/.88,(pWorldPos.y-.20)/.72));
-            float rSeamD=min(min(rF.x,1.-rF.x)*.88,min(rF.y,1.-rF.y)*.72);
-            float rSeam=(1.-smoothstep(.65,.92,abs(pWorldNorm.y)))*(1.-smoothstep(.005,.014,rSeamD));
-            float rWet=1.-smoothstep(.35,1.05,pWorldPos.y);
-            float rPolish=mix(.17,.07,rWet)+.04*(sNoise3(pWorldPos*6.)-.5);
-            roughnessFactor=mix(rPolish,.72,rSeam);
-          `)
-          .replace('#include <normal_fragment_maps>',`
-            #include <normal_fragment_maps>
-            float pFade=1.-smoothstep(4.,24.,distance(cameraPosition,pWorldPos));
-            if(pFade>.01){
-              float nSide=abs(pWorldNorm.z)>.5 ? pWorldPos.x : pWorldPos.z;
-              vec2 nF=fract(vec2(nSide/.88,(pWorldPos.y-.20)/.72));
-              float nSeamD=min(min(nF.x,1.-nF.x)*.88,min(nF.y,1.-nF.y)*.72);
-              float groove=(1.-smoothstep(.65,.92,abs(pWorldNorm.y)))*(1.-smoothstep(.004,.016,nSeamD));
-              float stoneGrain=sNoise3(pWorldPos*24.)*.18;
-              normal=sPerturbNormal(normal,-vViewPosition,-groove*.8+stoneGrain,.045*pFade);
-            }
-          `);
-        };
+        material.envMapIntensity=tyre ? 1.68 : 1.53;
+        material.metalness=0;
+        material.roughness=tyre ? .51 : .34;
+        // Keep shaded rubber legible in the plaza's backlit daytime lighting.
+        if(tyre) material.color.setRGB(.059,.057,.056);
+        else material.color.setScalar(1.37);
+        if(!tyre){
+          material.customProgramCacheKey=()=> 'sailStone257';
+          material.onBeforeCompile=shader=>{
+            shader.vertexShader='varying vec3 stonePos;\n'+shader.vertexShader.replace('#include <begin_vertex>',
+              '#include <begin_vertex>\nstonePos=(modelMatrix*vec4(position,1.)).xyz;');
+            shader.fragmentShader=`
+              varying vec3 stonePos;
+              ${SCULPTURE_NOISE_GLSL}
+            `+shader.fragmentShader
+            .replace('#include <map_fragment>',`
+              #include <map_fragment>
+              float wetStone=1.-smoothstep(.32,.89,stonePos.y);
+              float grain=sNoise3(stonePos*74.);
+              float mineral=sNoise3(stonePos*vec3(7.,2.,7.));
+              diffuseColor.rgb*=1.-.19*wetStone+.08*(mineral-.5)+.14*(grain-.5);
+            `)
+            .replace('#include <roughnessmap_fragment>',`
+              #include <roughnessmap_fragment>
+              roughnessFactor+=.045*(mineral-.5)-.088*wetStone;
+            `)
+            .replace('#include <normal_fragment_maps>',`
+              #include <normal_fragment_maps>
+              normal=sPerturbNormal(normal,-vViewPosition,grain,.00042*(1.-smoothstep(4.,16.,distance(cameraPosition,stonePos))));
+            `);
+          };
+        }
       }
       if(material?.name==='Mat_Plaza_basin26'){
         if(!craftedMetals.includes(material)) craftedMetals.push(material);
@@ -984,9 +993,10 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
         material.roughness=.24;
         const pcx=layout.sculpture_plaza.cx.toFixed(3);
         const pcz=(-layout.sculpture_plaza.cy).toFixed(3);
-        material.customProgramCacheKey=()=> 'fountainBasin131b';
+        material.customProgramCacheKey=()=> 'fountainBasin317';
         material.onBeforeCompile=shader=>{
           shader.uniforms.uWaterTime=waterTime;
+          shader.uniforms.uFountainOn=fountainOn;
           shader.uniforms.uSunDir={value:dir};
           shader.uniforms.uEvening=power;
           shader.vertexShader=`
@@ -996,16 +1006,17 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
             bWorldPos=(modelMatrix*vec4(position,1.)).xyz;
           `);
           shader.fragmentShader=`
-            uniform float uWaterTime;
+            uniform float uWaterTime, uFountainOn;
             uniform vec3 uSunDir;
             uniform float uEvening;
             varying vec3 bWorldPos;
             ${SCULPTURE_NOISE_GLSL}
             void basinJetInfo(vec2 xz, out float hitDist, out float wetMask, out float rippleH){
+              if(uFountainOn<.5){hitDist=100.;wetMask=0.;rippleH=0.;return;}
               vec2 rel=xz-vec2(${pcx},${pcz});
               float rad=length(rel);
               float ang=atan(-rel.y,rel.x);
-              float stepA=6.2831853/24.;
+              float stepA=6.2831853/48.;
               float sec=floor(ang/stepA+.5)*stepA;
               vec2 hit=vec2(cos(sec),-sin(sec))*6.78;
               hitDist=length(rel-hit);
@@ -1029,7 +1040,7 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
             diffuseColor.rgb*=mix(1.,.64,bWet);
             // Delicate splash mist/foam right at each jet's landing point
             float foamNoise=sNoise3(vec3(bWorldPos.xz*10.,uWaterTime*3.2));
-            float splashRing=exp(-bHit*bHit*16.)*(.38+.62*foamNoise);
+            float splashRing=uFountainOn*exp(-bHit*bHit*16.)*(.38+.62*foamNoise);
             diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.88,.94,.99),clamp(splashRing*.36,0.,.42));
           `)
           .replace('#include <roughnessmap_fragment>',`
@@ -1101,7 +1112,51 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
         material.side=T.DoubleSide;
         material.envMapIntensity=1.15;
       }
+      if(material?.name==='Mat_ShowcaseGlass248' || material?.name==='Mat_LinkGlassClear248'){
+        material.transparent=true;
+        material.opacity=material.name==='Mat_ShowcaseGlass248' ? .14 : .16;
+        material.roughness=.04;
+        material.metalness=.16;
+        material.depthWrite=false;
+        material.side=T.DoubleSide;
+        material.envMapIntensity=1.55;
+      }
+      if(material?.name==='Mat_G3WC250_DoorGlass'){
+        material.transparent=true;
+        material.opacity=.32;
+        material.roughness=.08;
+        material.metalness=.14;
+        material.depthWrite=false;
+        material.side=T.DoubleSide;
+        material.envMapIntensity=1.25;
+      }
+      if(material?.name==='Mat_G3WC250_TransomGlass'){
+        material.transparent=true;
+        material.opacity=.84;
+        material.roughness=.46;
+        material.metalness=.08;
+        material.depthWrite=false;
+        material.side=T.DoubleSide;
+        material.envMapIntensity=0.85;
+      }
+      if(material?.name==='Mat_G3WC250_Steel' || material?.name==='Mat_G3WC250_Handle'){
+        material.metalness=material.name==='Mat_G3WC250_Handle' ? .90 : .82;
+        material.roughness=material.name==='Mat_G3WC250_Handle' ? .22 : .30;
+        material.envMapIntensity=1.45;
+      }
+      if(material?.name==='Mat_G3WC250_SignMen' || material?.name==='Mat_G3WC250_SignWomen'){
+        material.color.setRGB(1,1,1);
+        material.metalness=.72;
+        material.envMapIntensity=1.25;
+      }
       if(material?.name==='Mat_ArcadeLight21') arcade=material;
+      if(material?.name==='Mat_WaterIncandescent307'){
+        waterBulb=material;
+        geometry.computeBoundingBox();
+        const bulbCenter=geometry.boundingBox.getCenter(new T.Vector3());
+        waterHalo.position.copy(bulbCenter);
+        waterRoomLight.position.set(bulbCenter.x, bulbCenter.y - 0.09, bulbCenter.z);
+      }
       if(material?.name==='Mat_Gold_Text'){
         // Metal048A supplies color, metalness, roughness and OpenGL normal maps.
         // White multipliers preserve the supplied brass instead of tinting it twice.
@@ -1126,7 +1181,7 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
       const study=material?.name==='Mat_StudyGlass15';
       const room=study || material?.name==='Mat_Window_Glass' || material?.name==='Mat_G1ClassGlass';
       if(room)classrooms(geometry,study);
-      const isGlass = room || /^Mat_(Art_DarkGlass|Curtain_Glass|MainGreen23|SouthGlass36|G1DoorGlass|EntryGlass17|SeniorDoorGlass|Vent14)$/.test(material?.name);
+      const isGlass = room || /^Mat_(GateGuardGlass301|DormDoorGlass277|LibraryGlass277|Art_DarkGlass|Curtain_Glass|MainGreen23|SouthGlass36|G1DoorGlass|EntryGlass17|SeniorDoorGlass|Vent14)$/.test(material?.name);
       if(isGlass) glazing(material,atlas,power,room,dir);
       else if(material && material.isMeshStandardMaterial) applyWeatherSurface(material);
       if(material?.name!=='Mat_Lamp_Globe') return;
@@ -1147,60 +1202,204 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
     const pools=new T.InstancedMesh(new T.PlaneGeometry(13,13),pool,lamps.length);
     lamps.forEach(({x,z},i)=>pools.setMatrixAt(i,new T.Matrix4().makeRotationX(-Math.PI/2).setPosition(x,.105,z)));
     glow.add(pools);
-    // Blue architectural lighting visible in the September 2006 night photo.
-    const trim=new T.MeshBasicMaterial({color:new T.Color(0x3898ff).multiplyScalar(0.55),toneMapped:false});
-    const strips=[];
-    // Read the V7+ wing extents and terrace elevations from the calibrated footprint.
-    const outlines={
-      ...relief.outlines,
-      Tech_Review_SouthWing:relief.outlines.Tech_Review_SouthWing??[[-131.25,75.25,1.2],[-90.66,75.25,1.2],[-90.66,79.75,1.2],[-131.25,79.75,1.2]],
-    };
-    for(const [name,height] of Object.entries({
-      central_pavilion:21.2,south_wing:20,north_wing:20,south_end_block:20.2,north_end_block:20.2,
-      G3_Teaching:19,G3_SWProjection:19,
-      Tech_Review_Main:19,Tech_Review_SouthWing:11.8,Tech_Library_Connector:11.6,
-      Library:19,AudioVisual_Bldg:11.8,Gymnasium:11,
-      art:14.91,pylon:16.8,G1_Dorm:17,G3_Dorm:12.8
-    })){
-      const [[x0,y0,base],,[x1,y1]]=outlines[name];
-      const x=(x0+x1)/2,z=-(y0+y1)/2,w=x1-x0,d=y1-y0,h=base+height;
-      const out=name==='Tech_Review_SouthWing'?.18:.13, topY=h+(name==='Tech_Review_SouthWing'?.18:.06);
-      for(const side of [-1,1]){
-        if(name==='central_pavilion'){
-          // Split roof edge strips around the V158 rotunda parapet opening (Y in [37.80, 44.10]).
-          const segs=[[y0-out-.05,37.80],[44.10,y1+out+.05]];
-          for(const [ya,yb] of segs)strips.push([x+side*(w/2+out),topY,-(ya+yb)/2,.16,.21,yb-ya]);
-          strips.push([x,topY,z+side*(d/2+out),w+out*2+.1,.21,.16]);
-        }else{
-          strips.push([x+side*(w/2+out),topY,z,.16,.21,d+out*2+.1],
-                      [x,topY,z+side*(d/2+out),w+out*2+.1,.21,.16]);
-        }
-        if(!name.endsWith('_wing')){
-          for(const edge of [-1,1])strips.push([x+side*(w/2+.08),base+height/2,z+edge*(d/2+.08),.13,height,.13]);
-        }
-      }
-      if(name==='G3_Teaching'){
-        strips.push([x1+3.56,base+4,-y0-d*.273,.14,.14,12.55]);
-        for(const sign of [-1,1])strips.push([x1+1.72,base+4,-y0-d*.273+sign*6.24,3.75,.14,.14]);
-      }
-      if(name==='Tech_Review_SouthWing'){
-        const cx=-115.25;
-        strips.push([cx,base+4.25,-y0+6.38,16.08,.14,.14]);
-        for(const sign of [-1,1])strips.push([cx+sign*7.98,base+4.25,-y0+3.19,.14,.14,6.45]);
-      }
-      if(name==='Gymnasium'){
-        const cx=x+w*.25, hw=w*.25+.18;
-        strips.push([cx,base+4.65,-y0+2.78,w*.5+.36,.14,.14]);
-        for(const sign of [-1,1])strips.push([cx+sign*hw,base+4.65,-y0+1.39,.14,.14,2.84]);
-      }
-      if(name==='art'){
-        strips.push([x0-3.63,base+3.85,-122,.14,.14,7.56]);
-        for(const sign of [-1,1])strips.push([x0-1.81,base+3.85,-122+sign*3.78,3.72,.14,.14]);
+    // Blue architectural LED outline tubes — measured directly from V284 copings, eaves & roofs.
+    const trim=new T.MeshBasicMaterial({color:new T.Color(0x3898ff).multiplyScalar(0.58),toneMapped:false});
+    // Each segment stores { pos, quat, sx, sy, sz } in Three.js world space so horizontal,
+    // sloped (Art curved roof, Gym gable), circular (Auditorium, G1 Rotunda) and vertical tubes
+    // all share one InstancedMesh + one aura InstancedMesh (2 draw calls total).
+    const segs=[];
+    const _v0=new T.Vector3(), _v1=new T.Vector3(), _dir=new T.Vector3(), _mid=new T.Vector3();
+    const _xAxis=new T.Vector3(1,0,0), _up=new T.Vector3(0,1,0);
+    function addSeg3D(a,b,thick=.16,height=.20){
+      // a, b in Blender [bx, by, bz]
+      _v0.set(a[0],a[2],-a[1]);
+      _v1.set(b[0],b[2],-b[1]);
+      const len=_v0.distanceTo(_v1);
+      if(len<1e-3)return;
+      _mid.addVectors(_v0,_v1).multiplyScalar(.5);
+      _dir.subVectors(_v1,_v0).divideScalar(len);
+      const q=new T.Quaternion();
+      if(Math.abs(_dir.y)>.999){
+        q.identity();
+        segs.push({pos:_mid.clone(),quat:q,sx:thick,sy:len,sz:thick});
+      }else{
+        // Build orthonormal frame: local X = _dir, local Z = horizontal perpendicular, local Y = cross(Z, X)
+        const right=new T.Vector3().crossVectors(_dir,_up);
+        if(right.lengthSq()<1e-6) right.set(0,0,1);
+        else right.normalize();
+        const localY=new T.Vector3().crossVectors(right,_dir).normalize();
+        const m=new T.Matrix4().makeBasis(_dir,localY,right);
+        q.setFromRotationMatrix(m);
+        segs.push({pos:_mid.clone(),quat:q,sx:len+thick*.85,sy:height,sz:thick});
       }
     }
+    function path3D(pts,thick=.16,height=.20){
+      for(let i=1;i<pts.length;i++) addSeg3D(pts[i-1],pts[i],thick,height);
+    }
+    function pathAt(z,pts,thick=.16,height=.20){
+      for(let i=1;i<pts.length;i++) addSeg3D([pts[i-1][0],pts[i-1][1],z],[pts[i][0],pts[i][1],z],thick,height);
+    }
+    function ring(z,x0,y0,x1,y1,thick=.16,height=.20){
+      pathAt(z,[[x0,y0],[x1,y0],[x1,y1],[x0,y1],[x0,y0]],thick,height);
+    }
+    function posts(z0,z1,pts,thick=.13){
+      for(const [x,y] of pts) addSeg3D([x,y,z0],[x,y,z1],thick,thick);
+    }
+    function arc(cx,cy,r,z,a0,a1,steps,thick=.15,height=.19){
+      const pts=[];
+      for(let i=0;i<=steps;i++){
+        const a=a0+(a1-a0)*(i/steps);
+        pts.push([cx+Math.cos(a)*r, cy+Math.sin(a)*r, z]);
+      }
+      path3D(pts,thick,height);
+    }
+
+    // 1. Main Teaching Building (高一教学楼) — V276/V284 exact coping coordinates
+    // Central Pavilion (Coping X[91.75,113.48], Y[28.85,53.02], Z=21.38; rotunda opening Y[37.76,44.14])
+    for(const x of [91.71,113.52]){
+      pathAt(21.36,[[x,28.81],[x,37.76]]);
+      pathAt(21.36,[[x,44.14],[x,53.06]]);
+    }
+    pathAt(21.36,[[91.71,28.81],[113.52,28.81]]);
+    pathAt(21.36,[[91.71,53.06],[113.52,53.06]]);
+    posts(0.05,21.36,[[91.71,28.81],[91.71,53.06],[113.52,28.81],[113.52,53.06]]);
+    // Rotunda top cornice ring (center 102.61, 40.95; CorniceCap outer R=11.32, Z=26.52)
+    arc(102.61,40.95,11.36,26.48,0,Math.PI*2,48,.15,.19);
+    // South Wing & North Wing (Coping X[96.47,111.48], Z=20.38)
+    pathAt(20.36,[[96.43,1.52],[96.43,28.81]]);
+    pathAt(20.36,[[111.52,1.48],[111.52,28.81]]);
+    pathAt(20.36,[[107.52,1.48],[111.52,1.48]]);
+    pathAt(20.36,[[96.43,53.06],[96.43,80.38]]);
+    pathAt(20.36,[[111.52,53.06],[111.52,80.42]]);
+    pathAt(20.36,[[107.52,80.42],[111.52,80.42]]);
+    // South End Block (Coping X[91.75,107.48], Y[-14.58,1.60], Z=20.38)
+    pathAt(20.36,[[96.43,1.56],[91.71,1.56],[91.71,-14.62],[107.52,-14.62],[107.52,1.48]]);
+    posts(0.05,20.36,[[91.71,-14.62],[91.71,1.56],[107.52,-14.62],[107.52,1.48]]);
+    // North End Block (Coping X[91.75,107.48], Y[80.33,96.48], Z=20.38)
+    pathAt(20.36,[[96.43,80.34],[91.71,80.34],[91.71,96.52],[107.52,96.52],[107.52,80.42]]);
+    posts(0.05,20.36,[[91.71,80.34],[91.71,96.52],[107.52,80.42],[107.52,96.52]]);
+    // Both V276 Rooftop Penthouses (X[99.25,103.15], Y[-12.25,-8.35] & [90.25,94.15], Z=21.78)
+    for(const [py0,py1] of [[-12.29,-8.31],[90.21,94.19]]){
+      ring(21.78,99.21,py0,103.19,py1,.13,.16);
+      posts(20.36,21.78,[[99.21,py0],[103.19,py0],[103.19,py1],[99.21,py1]],.11);
+    }
+
+    // 2. Art Building & Auditorium (艺术楼与演播厅) — V297 curved east roof + circular auditorium crown
+    const artRoofZ = y => y <= 125.20 ? 14.91 : 14.91 + 0.65 * Math.pow(Math.min(1, (y - 125.20) / 31.0), 1.65);
+    // Flat south/west main perimeter & curved east half (Y=125.20..156.30, 16 smooth segments)
+    pathAt(14.91,[[98.15,104.66],[98.15,104.10],[108.85,104.10],[108.85,125.20]]);
+    pathAt(14.91,[[98.15,125.20],[98.15,118.12],[94.48,118.12],[94.48,110.14]]);
+    const artCurveW=[], artCurveE=[];
+    for(let i=0;i<=16;i++){
+      const y=125.20+(156.30-125.20)*(i/16);
+      const z=artRoofZ(y);
+      artCurveW.push([98.15,y,z]);
+      artCurveE.push([108.85,y,z]);
+    }
+    path3D(artCurveW);
+    path3D(artCurveE);
+    pathAt(artRoofZ(156.30),[[98.15,156.30],[108.85,156.30]]);
+    // Vertical corner tubes on Art Building
+    posts(0.90,14.91,[[98.15,104.10],[108.85,104.10],[94.48,118.12]]);
+    posts(0.90,artRoofZ(156.30),[[108.85,156.30],[98.15,156.30]]);
+    // Corner Pylon (Cap X[93.30,99.30], Y[104.70,110.10], Z=17.00)
+    ring(16.98,93.26,104.66,99.34,110.14);
+    posts(0.90,16.98,[[93.26,104.66],[93.26,110.14]]);
+    posts(14.91,16.98,[[99.34,104.66],[99.34,110.14]]);
+    // Art Building Main Entrance Canopy (V285: X[94.70,98.35], Y[120.85,129.55], Z=4.05)
+    pathAt(4.06,[[98.22,120.80],[94.63,120.80],[94.63,129.60],[98.22,129.60]],.14,.14);
+    // Auditorium (演播厅) circular crown ring — chord-cut cleanly at Art Building wall X=98.28
+    {
+      const acx=89.20, acy=146.50, rTop=11.53, rLow=11.28;
+      const cutA=Math.acos(Math.min(1,(98.28-acx)/rTop));
+      const cutALow=Math.acos(Math.min(1,(98.28-acx)/rLow));
+      // Main bright top blue ring + slimmer lower ring + vertical balustrade accents matching HD night photo
+      arc(acx,acy,rTop,10.16,cutA,Math.PI*2-cutA,36,.15,.19);
+      arc(acx,acy,rLow,9.44,cutALow,Math.PI*2-cutALow,32,.10,.11);
+      const strutPts=[];
+      for(let k=0;k<15;k++){
+        const a=cutA+0.12+(Math.PI*2-2*cutA-0.24)*(k/14);
+        strutPts.push([acx+Math.cos(a)*11.38, acy+Math.sin(a)*11.38]);
+      }
+      posts(9.44,10.16,strutPts,.09);
+    }
+
+    // 3. G3 Teaching Building (高三教学楼) — true L-shaped outer perimeter at exact V284 coping Z=20.74
+    pathAt(20.74,[
+      [-160.88,18.38],[-160.88,65.62],[-170.62,65.62],
+      [-170.62,42.62],[-176.12,42.62],[-176.12,18.38],[-160.88,18.38]
+    ]);
+    posts(1.60,20.74,[[-160.88,18.38],[-160.88,65.62],[-170.62,65.62],[-170.62,42.62],[-176.12,42.62],[-176.12,18.38]]);
+    // G3 Entrance Canopy (V315 recessed canopy X[-161.05,-157.365], Y[24.995,37.665], Z=6.02)
+    pathAt(6.04,[[-160.95,24.98],[-157.35,24.98],[-157.35,37.68],[-160.95,37.68]],.14,.14);
+
+    // 4. G3–Tech Arcade Connector (连廊) — V274 widened L-shape (upper coping Z=12.84 only; lower fascia strip removed)
+    pathAt(12.84,[[-170.20,65.62],[-170.20,84.20],[-159.46,84.20]]);
+    pathAt(12.84,[[-166.00,65.62],[-166.00,79.88],[-159.46,79.88]]);
+    posts(5.38,12.84,[[-170.20,84.20],[-166.00,79.88]],.12);
+
+    // 5. Tech Building (科技楼) — V263/V265/V266 exact white cornice, top beam & rebuilt entrance canopy
+    // 5F Main block white cornice (X[-159.86,-101.64], Y[79.39,92.11], Z=20.92)
+    ring(20.88,-159.90,79.35,-101.60,92.15);
+    posts(1.60,20.88,[[-159.90,79.35],[-159.90,92.15]]);
+    posts(11.40,20.88,[[-101.60,92.15]]);
+    posts(14.14,20.88,[[-101.60,79.35]]);
+    // 3F SouthWing top white beam (WhiteFrame263 X[-131.37,-90.54], Y[75.13,83.24], Z=14.16)
+    pathAt(14.12,[[-131.41,79.35],[-131.41,75.09],[-90.50,75.09],[-90.50,83.24]]);
+    // Lower 1F belt & rebuilt V263 Entrance Canopy (X[-123.45,-110.65], Y[67.40,75.35], Z=6.10)
+    pathAt(6.08,[
+      [-131.41,79.35],[-131.41,75.09],[-123.49,75.09],[-123.49,67.36],
+      [-110.61,67.36],[-110.61,75.09],[-90.50,75.09]
+    ],.14,.14);
+    posts(1.60,14.12,[[-131.41,75.09],[-90.50,75.09]]);
+    // Tech–Library Connector (Coping X[-124.58,-113.42], Y[91.67,102.08], Z=13.36)
+    pathAt(13.34,[[-124.62,92.15],[-124.62,101.88]]);
+    pathAt(13.34,[[-113.38,92.15],[-113.38,101.88]]);
+
+    // 6. Gymnasium (体育馆) — V266 lowered gable roof (eaves Z=9.92, ridge Z=11.42 at X=-90.50) & canopy
+    // Front exposed pitched gable (right of Tech SouthWing, above the gold sign text)
+    path3D([[-90.50,79.34,11.42],[-78.42,79.34,9.92]]);
+    // South eave (full length) & North eave (east of Tech Main)
+    pathAt(9.92,[[-78.42,79.34],[-78.42,116.58]]);
+    pathAt(9.92,[[-102.58,92.15],[-102.58,116.58]]);
+    // Back pitched gable (Y=116.58)
+    path3D([[-102.58,116.58,9.92],[-90.50,116.58,11.42],[-78.42,116.58,9.92]]);
+    // Gymnasium Entrance Canopy (X[-90.62,-78.88], Y[77.28,80.03], Z=5.82)
+    pathAt(5.80,[[-90.64,79.96],[-90.64,77.24],[-78.84,77.24],[-78.84,79.96]],.14,.14);
+    posts(1.60,9.92,[[-78.92,79.96],[-78.92,116.04],[-102.08,116.04]]);
+
+    // 7. Library (图书馆) — V260 recessed arched wall & stepped coping (Z=15.06 / 15.72)
+    {
+      const outer=[
+        [-146.12,101.88],[-103.88,101.88],[-103.88,116.12],
+        [-112.64,116.12],[-112.64,115.17],[-120.83,115.17],[-120.83,116.12],[-146.12,116.12]
+      ];
+      pathAt(15.04,[...outer.slice(5),...outer.slice(0,5)]);
+      pathAt(15.70,[[-112.20,115.17],[-121.27,115.17]]);
+      posts(15.04,15.70,[[-112.64,115.17],[-120.83,115.17]]);
+      posts(1.60,15.04,[outer[0],outer[1],outer[2],outer[7]]);
+      posts(6.98,15.04,[outer[3],outer[6]]);
+    }
+
+    // 8. AudioVisual Building (电教馆) — V302 coping (main 2F Z=9.94, east 1F bay Z=6.14)
+    ring(9.94,-170.62,85.38,-155.38,111.86);
+    pathAt(6.14,[[-170.62,111.86],[-170.62,115.62],[-155.38,115.62],[-155.38,111.86]]);
+    for(const x of [-170.62,-155.38]){
+      posts(1.60,9.94,[[x,85.38]]);
+      posts(6.14,9.94,[[x,111.86]]);
+      posts(1.60,6.14,[[x,115.62]]);
+    }
+
     // Keep the established distant/night appearance. Only the nearby physical
     // cross-section resolves into a rounded tube; brightness and blue stay intact.
+    // Keep distant LED cores visible across pixel boundaries and clear of copings.
+    trim.polygonOffset=true;
+    trim.polygonOffsetUnits=-2;
+    const viewport=new T.Vector2();
+    trim.onBeforeRender=renderer=>renderer.getDrawingBufferSize(viewport);
     trim.onBeforeCompile=shader=>{
+      shader.uniforms.ledViewport={value:viewport};
+      shader.vertexShader='uniform vec2 ledViewport;\n'+shader.vertexShader;
       shader.vertexShader=shader.vertexShader.replace('#include <begin_vertex>',`
         #include <begin_vertex>
         vec3 tubeSize=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
@@ -1211,10 +1410,18 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
         vec3 rounded=position*sqrt(max(vec3(.5),1.-2.*other*other));
         transformed=mix(position,rounded,shortAxis*nearTube);
         transformed*=mix(vec3(1.),vec3(.34),shortAxis*nearTube);
+        float pixelWidth=2.0*max(0.,-(viewMatrix*vec4(worldTube,1.)).z)
+                         /max(1.,ledViewport.y*projectionMatrix[1][1]);
+        vec3 coverage=clamp(1.35*pixelWidth/tubeSize,vec3(1.),vec3(2.8));
+        transformed*=mix(vec3(1.),coverage,shortAxis);
       `);
     };
-    const lines=new T.InstancedMesh(new T.BoxGeometry(1,1,1,4,4,4),trim,strips.length);
-    strips.forEach(([x,y,z,w,h,d],i)=>lines.setMatrixAt(i,new T.Matrix4().makeScale(w,h,d).setPosition(x,y,z)));
+    const lines=new T.InstancedMesh(new T.BoxGeometry(1,1,1,4,4,4),trim,segs.length);
+    const _mat4=new T.Matrix4(), _sc=new T.Vector3();
+    segs.forEach(({pos,quat,sx,sy,sz},i)=>{
+      _mat4.compose(pos,quat,_sc.set(sx,sy,sz));
+      lines.setMatrixAt(i,_mat4);
+    });
     const auraMaterial=new T.MeshBasicMaterial({
       color:0x186eff,transparent:true,opacity:.075,blending:T.AdditiveBlending,depthWrite:false
     });
@@ -1234,10 +1441,13 @@ export function lighting(scene,sun,dir,hemi,ambient,isMobile=false,useHDR=true) 
         #include <opaque_fragment>
       `);
     };
-    const aura=new T.InstancedMesh(lines.geometry,auraMaterial,strips.length);
-    strips.forEach(([x,y,z,w,h,d],i)=>aura.setMatrixAt(i,new T.Matrix4()
-      .makeScale(w+.42,h+.64,d+.42).setPosition(x,y,z)));
+    const aura=new T.InstancedMesh(lines.geometry,auraMaterial,segs.length);
+    segs.forEach(({pos,quat,sx,sy,sz},i)=>{
+      _mat4.compose(pos,quat,_sc.set(sx+.36,sy+.44,sz+.36));
+      aura.setMatrixAt(i,_mat4);
+    });
     glow.add(lines,aura);
+    updateUplights=installFacadeUplights(campus,glow,map,power);
     applyState();
   };
 

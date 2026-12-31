@@ -93,7 +93,7 @@ export async function initMemoryEditor({
 
       <div class="ms-field">
         <label for="ms-title">标题 *</label>
-        <input id="ms-title" class="ms-input" type="text" placeholder="例如：高一教学楼门前 / 课间篮球场" />
+        <input id="ms-title" class="ms-input" type="text" placeholder="例如：主教学楼门前 / 课间篮球场" />
       </div>
 
       <div class="ms-row">

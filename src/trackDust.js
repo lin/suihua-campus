@@ -80,7 +80,17 @@ export function createTrackDust(scene) {
     p.sprite.visible = true;
   }
 
+  const dayCol = new T.Color(0xd9c6aa);
+  const nightCol = new T.Color(0x2d2c30); // dark muted ash-blue so unlit sprites don't glow under night exposure
+  const curCol = new T.Color();
+
   return function updateTrackDust(dt, feetPos, yaw, horizSpeed, onGround) {
+    const ev = envUniforms.uEvening.value;
+    // SpriteMaterial is unlit while night toneMappingExposure is boosted (~4.6x);
+    // attenuate both linear color and opacity smoothly with uEvening.
+    curCol.copy(dayCol).lerp(nightCol, ev);
+    const nightAlphaMul = 1.0 - 0.52 * ev;
+
     // Update active puffs
     for (let i = 0; i < POOL; i++) {
       const p = puffs[i];
@@ -103,7 +113,8 @@ export function createTrackDust(scene) {
       p.sprite.scale.setScalar(sc);
       const fadeIn = Math.min(1, t / 0.16);
       const fadeOut = Math.pow(1 - t, 1.5);
-      p.mat.opacity = p.peakOpacity * fadeIn * fadeOut;
+      p.mat.color.copy(curCol);
+      p.mat.opacity = p.peakOpacity * nightAlphaMul * fadeIn * fadeOut;
     }
 
     // No dust in winter snow or rain, or when airborne/still

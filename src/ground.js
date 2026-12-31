@@ -3,6 +3,33 @@ import relief from './data/satellite_camera.json';
 
 // Optional eye-level inspection positions. Coordinates here are project X,Y,feet Z.
 const views = {
+  gateRear251: [-0.25, 0.12, 0.15, 3.002, 0.0],
+  wc250men: [-176.0, 85.4, 1.66, 1.04, -0.10],
+  wc250women: [-176.0, 100.2, 1.66, 1.04, -0.10],
+  wc250facade: [-172.8, 96.5, 1.66, 1.56, -0.06],
+  nightWater: [-176.0, 122.5, 1.66, 0.0, -0.02],
+  rampS314: [-90.5, 43.0, 1.25, 3.1416, 0.14],
+  dormSign314: [-81.0, 121.0, 1.66, 0.0, -0.22],
+  bin314: [68.6, 23.6, 0.05, 0.0, 0.32],
+  arcade249pano: [-156.5, 74.5, 1.66, 1.57, -0.04],
+  arcade249east: [-162.5, 81.8, 1.66, 1.57, -0.02],
+  arcade248front: [-163.2, 68.3, 1.66, 1.54, -0.02],
+  arcade248back: [-173.0, 81.8, 1.66, -2.84, -0.04],
+  arcade248door: [-168.25, 63.2, 1.66, 0.0, 0.01],
+  library260: [-130.1,128.96,26.4,-2.443,.592,true],
+  library247: [-124.4,128,1.66,-2.56,-.29],
+  shop247: [-130.27,125.8,1.66,-.156,-.103],
+  dining247: [-119.8,120.9,1.72,-.455,-.16],
+  facade241: [-207,-9,8.4,-.321,.03,true],
+  corner241: [-219,-5,3.31,-.32,-.13,true],
+  shops240: [-229,-4,5.41,1.015,-.016,true],
+  boundary240: [-219,-5,3.11,0,-.06,true],
+  dining240: [-195,10.7,2.17,.0,-.25,true],
+  street240: [-228,-9,1.61,1.44,.01],
+  shops239: [-229,-15,11.41,.84,.164,true],
+  dorm239: [-216,21,4.41,.63,-.068,true],
+  estate239: [-226,-34,41.41,.53,.43,true],
+  outside238: [89,81,16,2.01,.12,true],
   steps53: [-182.25,86.65,1.24,.62,.23],
   door52: [-181.4,89.05,1.24,1.21,-.10],
   stairs52: [-178.5,90.333,1.24,1.571,.015],
@@ -40,6 +67,10 @@ const views = {
   books: [4,62,48,0,1.12,true],
   court: [4,63,.08,0,.16],
   sail: [4, 67, .1, 0, -.234],
+  sailHull: [6.64, 95.3, 1.39, 2.881, .133, true],
+  sailBow: [12.9, 93.6, 2.5, 2.397, .243, true],
+  sailRight: [7.8, 103, .12, 3.025, -.275],
+  sailGulls: [1.3, 81.65, 9.96, -.25, .01, true],
   sailEdge: [17, 73, 2.5, .785, -.12, true],
   sailBack: [22, 90, 6.5, 1.809, .10, true],
   sailTip: [16, 96, 6.0, 2.387, -.018, true],
@@ -166,6 +197,37 @@ const views = {
   g3ConcreteDoor: [-157.0, 31.2, 1.63, Math.PI, .18],
   g3ConcreteSat: [-124.0, 38.0, 96.0, 0.0, 1.54, true],
   g3ConcreteRamp: [-78.5, 42.5, .84, Math.PI/2, -.02],
+  ruralClose: [-282, 254, 3.81, 1.15, .08, true],
+  ruralAerial: [-215, 165, 63.41, 0.72, .48, true],
+  vacant322: [-288.656, 11.192, 1.61, -.164, -.26, true],
+  dongmei321: [-247.236, 4.234, 1.63, -.164, -.265, true],
+  shops321: [-237.765, 2.666, 1.61, .685, -.18, true],
+  shopsNorth321: [-299.426, 12.873, 1.61, -1.036, -.145, true],
+  shops262: [-241.5, -1.5, 3.81, 0.42, -0.06, true],
+  shopsWide262: [-232.0, -14.0, 10.91, 0.88, 0.14, true],
+  dormLane262: [-223.2, -9.0, 3.26, 0.05, -0.02, true],
+  northGate262: [-224.5, 106.0, 6.21, 0.36, 0.14, true],
+  northFlat324: [-228.0, 125.0, 4.2, 1.57, 0.10, true],
+  perimEast262: [38.0, 196.0, 26.0, -2.55, 0.42, true],
+  g1Basement: [103.0, 97.6, 4.6, 1.68, 0.62, true],
+  g1BasementIn: [101.2, 97.0, 0.08, 1.571, 0.38],
+  g1BasementDoor: [95.5, 97.35, -2.02, Math.PI, 0.05],
+  gateRoadN278: [-16.0, -3.0, 3.2, 1.43, 0.25, true],
+  gateRoadS278: [14.0, -6.5, 3.2, -1.71, 0.25, true],
+  nightArt: [46.0, 126.0, 2.2, -1.50, -0.14, true],
+  nightArtClose: [58.0, 137.0, 2.6, -1.78, -0.13, true],
+  nightGate: [-16.0, -34.0, 1.8, -0.35, -0.10, true],
+  nightG1: [34.0, 41.0, 2.2, -1.57, -0.14, true],
+  nightG3Tech: [-112.0, 16.0, 2.8, 0.56, -0.13, true],
+  nightTechGym: [-106.0, 46.0, 4.5, -0.05, -0.10, true],
+  nightArcade: [-146.0, 62.0, 4.5, 0.90, -0.08, true],
+  nightLibAv: [-136.0, 126.0, 4.5, 2.82, -0.10, true],
+  nightG1South: [142.0, 41.0, 2.5, 1.57, -0.14, true],
+  nightArtSouth: [138.0, 128.0, 2.5, 1.57, -0.14, true],
+  gateGuard301: [-16.8, -10.8, 1.75, 0.83, 0.00, true],
+  gateGuard301Ref: [-15.5, -24.5, 2.0, 0.36, -0.14, true],
+  g3Ent315: [-147.2, 31.3, 3.6, 1.57, -0.02, true],
+  g3EntPlaque315: [-154.0, 35.2, 3.5, 1.57, -0.04, true],
 };
 const key = new URLSearchParams(location.search).get('ground');
 export const groundView = Object.hasOwn(views,key) ? views[key] : null;
@@ -260,9 +322,14 @@ export function groundFinish(campus,renderer){
       m.transparent=true;
       m.depthWrite=false;
       obj.renderOrder=-2;
-      m.customProgramCacheKey=()=>'field17';
+      m.customProgramCacheKey=()=>'field17-v2';
       m.onBeforeCompile=shader=>{
-        shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
+        shader.vertexShader='varying vec3 f17WPos;\n'+shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\nf17WPos=(modelMatrix*vec4(position,1.)).xyz;'
+        );
+        shader.fragmentShader='varying vec3 f17WPos;\n'+shader.fragmentShader.replace('#include <map_fragment>',`
+          if(f17WPos.x>93.4 && f17WPos.x<100.1 && -f17WPos.z>95.6 && -f17WPos.z<97.9) discard;
           #include <map_fragment>
           vec2 soil=(vMapUv-.5)*2048.;
           float row17=soil.x+.49*soil.y>303.?dot(soil,vec2(.898,.44)):soil.y;
@@ -478,9 +545,32 @@ export function groundFinish(campus,renderer){
       m.needsUpdate=true;
       return;
     }
-    const isPaver=/^Mat_(grid112|Plaza_Grid47|Plaza_Stone|Plaza_apron26|Plaza_court26|arcadeRed112|arcadeWhite112|WCBrick128|PinkBrick100|dorm\d+|lozenge\d+|parkSlabs111|West_RoadPavers76|Footpath_|Square_)/.test(m?.name||'');
+    const isConcreteRoad=m?.name==='Mat_Plaza_Stone';
+    const isPaver=/^Mat_(grid112|Plaza_Grid47|Plaza_apron26|Plaza_court26|arcadeRed112|arcadeWhite112|WCBrick128|PinkBrick100|dorm\d+|lozenge\d+|parkSlabs111|West_RoadPavers76|Footpath_|Square_)/.test(m?.name||'');
     const isTrackSurface=/^Mat_(Track_Dry|Track_ApronDirty|Pitch_Green)$/.test(m?.name||'');
-    if(!m?.normalMap || (!isPaver && !isTrackSurface && !/^Mat_(Lawn_|Ground_Base|DormTread)/.test(m.name)))return;
+    if(m?.name==='OutMat_Farmland'){
+      for(const t of [m.map,m.normalMap,m.roughnessMap])if(t)t.anisotropy=anisotropy;
+      m.roughness=0.97; m.roughnessMap=null; m.metalness=0.0; m.envMapIntensity=0.05;
+      if('specularIntensity' in m) m.specularIntensity=0.04;
+      m.needsUpdate=true;
+      return;
+    }
+    if(m?.name==='Mat_Ground_Base' && !m.normalMap){
+      m.customProgramCacheKey=()=>'ground-base-pit-simple';
+      m.onBeforeCompile=shader=>{
+        shader.vertexShader='varying vec3 gbWPos;\n'+shader.vertexShader.replace(
+          '#include <begin_vertex>',
+          '#include <begin_vertex>\ngbWPos=(modelMatrix*vec4(position,1.)).xyz;'
+        );
+        shader.fragmentShader='varying vec3 gbWPos;\n'+shader.fragmentShader.replace(
+          '#include <clipping_planes_fragment>',
+          '#include <clipping_planes_fragment>\nif(gbWPos.x>93.4 && gbWPos.x<100.1 && -gbWPos.z>95.6 && -gbWPos.z<97.9 && gbWPos.y<-0.05) discard;'
+        );
+      };
+      m.needsUpdate=true;
+      return;
+    }
+    if(!m?.normalMap || (!isConcreteRoad && !isPaver && !isTrackSurface && !/^Mat_(Lawn_|Ground_Base|DormTread)/.test(m.name)))return;
     for(const t of [m.map,m.normalMap,m.roughnessMap])if(t)t.anisotropy=anisotropy;
     const isLawn=m.name==='Mat_Lawn_Green';
     const isTrackDry=m.name==='Mat_Track_Dry';
@@ -505,13 +595,14 @@ export function groundFinish(campus,renderer){
       m.needsUpdate=true;
     }
     const natural=/^Mat_(Lawn_|Track_|Ground_Base|Pitch_)/.test(m.name);
+    const isPitClip=m.name==='Mat_Ground_Base'||isLawn;
     const tread=m.name==='Mat_DormTread17';
-    m.customProgramCacheKey=()=>tread?'weathered17':isLawn?'ground-lawn-v2':isTrackDry?'ground-track-v138':isTrackSurface?'ground-dirt-v138':isWCPink?'ground-wcpink-v138':isPaver?'ground-paver-v138':natural?'ground-organic':'ground-hard';
+    m.customProgramCacheKey=()=>isConcreteRoad?'road-poured-v1':tread?'weathered17':isLawn?'ground-lawn-v3':isTrackDry?'ground-track-v138':isTrackSurface?'ground-dirt-v138':isWCPink?'ground-wcpink-v138':isPaver?'ground-paver-v138':isPitClip?'ground-base-pit':natural?'ground-organic':'ground-hard';
     m.onBeforeCompile=shader=>{
       shader.uniforms.groundWear={value:mask};
-      shader.vertexShader='varying vec2 groundUV;\n'+shader.vertexShader.replace(
-        '#include <begin_vertex>', '#include <begin_vertex>\nvec3 pointG=(modelMatrix*vec4(position,1.)).xyz; groundUV=(vec2(pointG.x,-pointG.z)+vec2(256.,64.))/vec2(512.,256.);');
-      const helperGlsl=(isPaver||isTrackSurface)?`
+      shader.vertexShader='varying vec2 groundUV;\n'+(isPitClip?'varying float gbWorldY;\n':'')+shader.vertexShader.replace(
+        '#include <begin_vertex>', '#include <begin_vertex>\nvec3 pointG=(modelMatrix*vec4(position,1.)).xyz; groundUV=(vec2(pointG.x,-pointG.z)+vec2(256.,64.))/vec2(512.,256.);'+(isPitClip?' gbWorldY=pointG.y;':''));
+      const helperGlsl=(isConcreteRoad||isPaver||isTrackSurface)?`
         float gHash(vec2 p){ return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453123); }
         float gNoise(vec2 p){
           vec2 i=floor(p), f=fract(p);
@@ -526,12 +617,12 @@ export function groundFinish(campus,renderer){
           return v;
         }
       `:'';
-      shader.fragmentShader='varying vec2 groundUV; uniform sampler2D groundWear;\n'+helperGlsl+shader.fragmentShader.replace(
-        '#include <map_fragment>', isLawn
+      shader.fragmentShader='varying vec2 groundUV; uniform sampler2D groundWear;\n'+(isPitClip?'varying float gbWorldY;\n':'')+helperGlsl+shader.fragmentShader.replace(
+        '#include <map_fragment>', (isPitClip?'vec2 siteGB=groundUV*vec2(512.,256.)-vec2(256.,64.); if(siteGB.x>93.4 && siteGB.x<100.1 && siteGB.y>95.6 && siteGB.y<97.9 && gbWorldY<-0.05) discard;\n':'')+(isLawn
           ? '#include <map_fragment>\nfloat wear=clamp(texture2D(groundWear,groundUV).r*1.12,0.52,1.04); diffuseColor.rgb*=wear;'
           : isTrackSurface
             ? '#include <map_fragment>\nfloat wear=clamp(texture2D(groundWear,groundUV).r*1.28,0.68,1.14); diffuseColor.rgb*=wear;'
-            : '#include <map_fragment>\nfloat wear=texture2D(groundWear,groundUV).r*1.41; diffuseColor.rgb*=wear;');
+            : '#include <map_fragment>\nfloat wear=texture2D(groundWear,groundUV).r*1.41; diffuseColor.rgb*=wear;'));
       if(tread)shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',`
         #include <color_fragment>
         float grain17=texture2D(map,vMapUv*vec2(2.7,3.4)+.43).g;
@@ -612,6 +703,22 @@ export function groundFinish(campus,renderer){
           #include <lights_fragment_end>
           reflectedLight.directSpecular *= 0.04;
           reflectedLight.indirectSpecular *= 0.03;
+        `);
+      } else if(isConcreteRoad){
+        // road_base already contains the expansion joints. Keep wear continuous across UV repeats.
+        shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',`
+          #include <color_fragment>
+          vec2 roadP=groundUV*vec2(512.,256.)-vec2(256.,64.);
+          vec2 roadQ=mat2(.8,.6,-.6,.8)*roadP;
+          float roadAge=gFbm(roadQ*.17);
+          float roadDust=gFbm(roadQ*.86+vec2(8.3,3.7));
+          float roadGrit=(gNoise(roadQ*46.)-.5)*(1.-smoothstep(.008,.025,length(fwidth(roadP))));
+          float roadDamp=smoothstep(.54,.8,roadAge*.65+roadDust*.35);
+          diffuseColor.rgb*=1.+.16*(roadDust-.47)+.12*roadGrit-.13*roadDamp;
+          diffuseColor.rgb*=mix(vec3(.975,.985,1.),vec3(1.035,1.01,.965),smoothstep(.25,.69,roadAge));
+        `).replace('#include <roughnessmap_fragment>',`
+          #include <roughnessmap_fragment>
+          roughnessFactor=clamp(roughnessFactor+.06+.09*(roadDust-.47)-.08*roadDamp,.76,.99);
         `);
       } else if(isPaver){
         shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',`

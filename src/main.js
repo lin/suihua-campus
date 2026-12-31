@@ -1,10 +1,11 @@
+import { tourPose, duration as tourDuration, nearbyBuilding, tourMinutes } from "./campusTour.js";
+import { scenery } from "./scenery.js";
 import { constrainParking } from './squareParking.js';
 import { campusShadows } from './campusShadows.js';
 import bins from './data/bins174.json';
 import { cinematic } from './cinematic.js';
 import { gateClock } from './gateClock.js';
 import { benches } from './benches.js';
-import { basketballGame } from './basketball.js';
 import { vegetation } from './vegetation.js';
 import { photoDetails } from './photoDetails.js';
 import { groundFinish, groundView } from './ground.js';
@@ -15,10 +16,13 @@ import { studentAppearance } from './studentAppearance.js';
 import { studentRig } from './studentRig.js';
 import { lighting } from './lighting.js';
 import { memories, MEMORIES_ENABLED } from './memories.js';
+import { createPaperPlane } from "./paperPlane.js";
 import * as THREE from "three";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/examples/jsm/loaders/DRACOLoader.js";
-import { Octree } from "three/examples/jsm/math/Octree.js";
+import { KTX2Loader } from "three/examples/jsm/loaders/KTX2Loader.js";
+import { phoneLoader } from "./phoneLoader.js";
+import { CampusCollision } from "./campusCollision.js";
 import { Capsule } from "three/examples/jsm/math/Capsule.js";
 
 // ---------------------------------------------------------------------------
@@ -48,6 +52,10 @@ const FIRST_PERSON_EYE_H = 1.499;
 // Renderer, Scene & Camera
 // ---------------------------------------------------------------------------
 const isMobileDevice = /Mobi|Android|iPhone|iPad|iPod/i.test(navigator.userAgent) || window.innerWidth <= 820 || matchMedia("(pointer:coarse)").matches;
+const options = new URLSearchParams(location.search);
+const rawQuality = options.get("quality");
+const lite = rawQuality === "lite" || (isMobileDevice && rawQuality !== "standard" && rawQuality !== "full");
+const qualityTier = lite ? "lite" : "standard";
 
 const container = document.getElementById("canvas-container");
 const renderer = new THREE.WebGLRenderer({
@@ -55,7 +63,7 @@ const renderer = new THREE.WebGLRenderer({
   powerPreference: isMobileDevice ? "default" : "high-performance",
 });
 const hdr = renderer.extensions.has("EXT_color_buffer_float") || renderer.extensions.has("EXT_color_buffer_half_float");
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobileDevice ? 1.5 : 2));
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, 1.5));
 renderer.setSize(window.innerWidth, window.innerHeight);
 renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFSoftShadowMap;
@@ -295,12 +303,14 @@ function createStudentCharacter() {
 }
 
 const student = createStudentCharacter();
-scene.add(student.root);
+student.bodyGroup.visible = false;
+const paperPlane = createPaperPlane();
+scene.add(student.root, paperPlane);
 
 // ---------------------------------------------------------------------------
 // Physics State: Official Three.js Octree + Capsule
 // ---------------------------------------------------------------------------
-const worldOctree = new Octree();
+const worldOctree = new CampusCollision();
 let worldReady = false;
 let updateClock, updateDetails, updateGrass;
 
@@ -314,7 +324,6 @@ const floorNormal = new THREE.Vector3(0, 1, 0);
 const parkour = traversal(scene, worldOctree, playerCollider, playerVelocity);
 const updateTrackDust = createTrackDust(scene);
 const seatController = benches();
-const bball = basketballGame(scene);
 let lastHorizSpeed = 0;
 let playerOnFloor = false;
 let airborneTime = 0;
@@ -326,6 +335,13 @@ let cameraPitch = 0.22; // slight downward look in 3rd-person
 let characterYaw = SPAWN_YAW;
 let isFirstPerson = false;
 let isFlying = false;
+let planeMode = false;
+let tour = null;
+const tourToggle = document.getElementById("tour-toggle");
+const tourStop = document.getElementById("tour-stop");
+const tourLandmarkEl = document.getElementById("tour-landmark");
+const tourLandmarkNameEl = document.getElementById("tour-landmark-name");
+let currentTourLandmark = "";
 let landing = false;
 let liftTime = 0;
 let flightCamera = 0;
@@ -360,7 +376,6 @@ function mountAvatar(gltf) {
     animateStudent = studentRig(av);
     animateStudent(1, 0, {});
     av.updateMatrixWorld(true);
-    bball.attachHands(av.getObjectByName('J_Bip_R_Hand'), av.getObjectByName('J_Bip_L_Hand'));
   }
   const box = new THREE.Box3().setFromObject(av);
   const h = box.max.y - box.min.y;
@@ -407,7 +422,22 @@ const loadingStatus = document.getElementById("loading-status");
 const loadingBytes = document.getElementById("loading-bytes");
 const loadingTrack = document.querySelector(".loading-bar-track");
 const loadingRetry = document.getElementById("loading-retry");
-loadingRetry.addEventListener("click", () => window.location.reload());
+loadingRetry.addEventListener("click", () => {
+  const url = new URL(location.href);
+  url.searchParams.set("quality", "lite");
+  if (lite) url.searchParams.set("textures", "off");
+  location.replace(url);
+});
+loadingRetry.textContent = "使用轻量版重试";
+const slowLoad = setTimeout(() => {
+  if (!worldReady) loadingRetry.hidden = false;
+}, 30000);
+let contextLost = false;
+renderer.domElement.addEventListener("webglcontextlost", () => {
+  contextLost = true;
+  loadingOverlay.classList.remove("hidden");
+  showLoadingError("图形资源不足或渲染中断，请重试");
+});
 function setDownloadProgress(percent) {
   loadingTrack.setAttribute("aria-valuenow", String(Math.round(percent)));
   loadingBar.style.width = `${percent}%`;
@@ -420,115 +450,226 @@ function showLoadingError(message) {
 }
 
 const BASE = import.meta.env.BASE_URL;
-const dracoLoader = new DRACOLoader();
+let dracoLoader = new DRACOLoader();
 dracoLoader.setDecoderPath(`${BASE}draco/`);
-// Use JS decoder on mobile to avoid iOS Safari / WeChat WebView WASM worker hangs over LAN HTTP
-if (isMobileDevice) {
-  dracoLoader.setDecoderConfig({ type: "js" });
+let ktx2Loader = new KTX2Loader();
+ktx2Loader.setTranscoderPath(`${BASE}basis/`);
+ktx2Loader.setWorkerLimit(1);
+ktx2Loader.detectSupport(renderer);
+
+function recycleDecoders() {
+  ktx2Loader.dispose();
+  dracoLoader.dispose();
+  dracoLoader = new DRACOLoader();
+  dracoLoader.setDecoderPath(`${BASE}draco/`);
+  if (options.get("decoder") === "js") dracoLoader.setDecoderConfig({ type: "js" });
   dracoLoader.setWorkerLimit(1);
-} else {
-  dracoLoader.setWorkerLimit(2);
+  ktx2Loader = new KTX2Loader();
+  ktx2Loader.setTranscoderPath(`${BASE}basis/`);
+  ktx2Loader.setWorkerLimit(1);
+  ktx2Loader.detectSupport(renderer);
+  if (!lite) {
+    extraLoader.setDRACOLoader(dracoLoader);
+    extraLoader.setKTX2Loader(ktx2Loader);
+  }
 }
 
+function releaseGpuUploadedTextures(root) {
+  const seen = new Set();
+  root.traverse((obj) => {
+    if (!obj.isMesh || !obj.material) return;
+    const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+    for (const mat of mats) {
+      for (const val of Object.values(mat)) {
+        if (!val || !val.isTexture || seen.has(val)) continue;
+        seen.add(val);
+        if (val.isCompressedTexture && val.mipmaps && val.mipmaps.length) {
+          val.onUpdate = () => {
+            val.onUpdate = null;
+            val.mipmaps = [];
+          };
+        }
+      }
+    }
+  });
+}
+function parseUrlCamera(params) {
+  const raw = params.get("cam");
+  if (!raw) return null;
+  const parts = raw.split(",").map(Number);
+  if (parts.length < 3 || parts.some((n) => !Number.isFinite(n))) return null;
+  const [x, y, z] = parts;
+  const yaw = parts.length >= 4 ? THREE.MathUtils.degToRad(parts[3]) : 0;
+  const pitch = parts.length >= 5 ? THREE.MathUtils.degToRad(parts[4]) : 0.22;
+  const fp = params.get("fp") === "1";
+  const fly = params.get("fly") === "1";
+  return { x, y, z, yaw, pitch, fp, fly };
+}
+const urlCamera = parseUrlCamera(options);
+let urlOutsidePending = Boolean(urlCamera && urlCamera.x < -230);
+const campusFile = lite ? "campus-core-phone.bin" : "campus-core.glb";
+if (options.get("decoder") === "js") dracoLoader.setDecoderConfig({ type: "js" });
+dracoLoader.setWorkerLimit(lite ? 1 : 2);
 const gltfLoader = new GLTFLoader();
-gltfLoader.setDRACOLoader(dracoLoader);
-gltfLoader.loadAsync(`${BASE}student.glb`).then(mountAvatar).catch(error => {
-  console.warn('校服角色加载失败，使用默认人物', error);
-});
+if (lite) {
+  loadingRetry.textContent = "跳过校园贴图重试";
+  gltfLoader.register(parser => phoneLoader(parser, (stage, n, total) => {
+    loadingStatus.textContent = `正在读取${stage}（${n}/${total}）…`;
+    setDownloadProgress((stage === "贴图" ? 75 : 70) + n / total * (stage === "贴图" ? 3 : 5));
+  }, options.get("textures") === "off"));
+} else {
+  gltfLoader.setDRACOLoader(dracoLoader);
+  gltfLoader.setKTX2Loader(ktx2Loader);
+}
 
-// Only feed the lightweight merged Terrain & SolidStructure meshes into Octree (<6k tris -> <150ms even on mobile!)
+function loadStudent() {
+  return new GLTFLoader().loadAsync(`${BASE}student.glb`).then(mountAvatar).catch(error => {
+    student.bodyGroup.visible = true;
+    console.warn('校服角色加载失败，使用默认人物', error);
+  });
+}
+const studentReady = loadStudent();
+const nextPaint = () => new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 const COLLIDER_MESH_PATTERN = /Campus_Terrain|Campus_SolidStructure|Props_SoccerGoal_/i;
 
 gltfLoader.load(
-  `${BASE}campus.glb?v=${Date.now()}`,
-  (gltf) => {
-    setDownloadProgress(100);
-    loadingStatus.textContent = "正在准备校园…";
+  `${BASE}${campusFile}`,
+  async (gltf) => {
+    try {
+      setDownloadProgress(78);
+      loadingStatus.textContent = "正在设置校园材质…";
+      await nextPaint();
 
-    const campus = gltf.scene;
-    campusRoot = campus;
-    const shadeRoots=groundFinish(campus,renderer);
-    const collisionGroup = new THREE.Group();
-    let colliderCount = 0;
+      const campus = gltf.scene;
+      campusRoot = campus;
+      releaseGpuUploadedTextures(campus);
+      const shadeRoots=groundFinish(campus,renderer);
+      const collisionGroup = new THREE.Group();
+      let colliderCount = 0;
 
-    campus.traverse((child) => {
-      if (child.isMesh) {
-        // At dusk the 3 mm paint layer and flat slabs self-shadow in bands.
-        // Keep receiving shadows from the hoops, posts and nearby trees.
-        child.castShadow = !['Mat_SillShade14','Slabs75','Chalk75','CourtWire75'].includes(child.material?.name) &&
-          (!isMobileDevice || /SolidStructure|FacadeDetails/i.test(child.name));
-        child.receiveShadow = true;
-        if (child.material && child.material.map) {
-          child.material.map.anisotropy = isMobileDevice ? 2 : 4;
-        }
-        const checkName = `${child.name} ${child.parent?.name || ""}`;
-        // The narrow steel shafts are separate from the collidable granite bases.
-        if (COLLIDER_MESH_PATTERN.test(checkName) || child.material?.name === 'Flag195_Brushed') {
-          const clone = child.clone();
-          child.updateWorldMatrix(true, false);
-          clone.matrixAutoUpdate = false;
-          clone.matrix.copy(child.matrixWorld);
-          clone.matrixWorld.copy(child.matrixWorld);
-          collisionGroup.add(clone);
-          colliderCount++;
-        }
-      }
-    });
-
-    scene.add(campus);
-    setupLights(campus);
-    updateClock=gateClock(campus, setupLights.getMinutes);
-    updateDetails=photoDetails(scene,campus);
-
-    // Yield 60ms so mobile browsers paint "构建校园物理碰撞体…" before Octree build
-    setTimeout(async () => {
-      try {
-        if (colliderCount > 0) {
-          // Thresholds live only in the physics group. Coordinates use Blender XY.
-          // Keep the open leaves, landings and exterior walkways accessible.
-          const thresholds = [
-            // x, y, width in X, depth in Y, bottom, top
-            [-168.25, 65.43, 1.50, .14, 1.60, 4.52], // 连廊西入口
-            [-177.5625, 131.07, 4.61, .14, 1.60, 4.62], // 热水房
-            ...[90.333, 104.333].map(y => [-185.07, y, .14, 1.90, 2.40, 4.65]), // 高一寝室旁
-            ...[134.42, 153.6].map(x => [x, 151.48, 2.04, .14, -.40, 1.96]), // 操场旁
-          ];
-          for (const [x,y,w,d,bottom,top] of thresholds) {
-            const stop = new THREE.Mesh(new THREE.BoxGeometry(w, top-bottom, d));
-            stop.position.set(x, (bottom+top)/2, -y);
-            collisionGroup.add(stop);
+      campus.traverse((child) => {
+        if (child.isMesh) {
+          // At dusk the 3 mm paint layer and flat slabs self-shadow in bands.
+          // Keep receiving shadows from the hoops, posts and nearby trees.
+          child.castShadow = !['Mat_SillShade14','Slabs75','Chalk75','CourtWire75'].includes(child.material?.name) &&
+            (!isMobileDevice || /SolidStructure|FacadeDetails/i.test(child.name));
+          child.receiveShadow = true;
+          if (child.material && child.material.map) {
+            child.material.map.anisotropy = isMobileDevice ? 2 : 4;
           }
-          worldOctree.fromGraphNode(collisionGroup);
-        } else {
-          worldOctree.fromGraphNode(campus);
+          const checkName = `${child.name} ${child.parent?.name || ""}`;
+          // The narrow steel shafts are separate from the collidable granite bases.
+          if (COLLIDER_MESH_PATTERN.test(checkName) || child.material?.name === 'Flag195_Brushed') {
+            // The recessed lettering is too fine for the stair solver. Use the
+            // granite slab's outer dimensions for the pedestal collision only.
+            if (child.material?.name === 'Mat_Life242_Letters') return;
+            if (child.material?.name === 'Mat_Life242_Granite') {
+              child.updateWorldMatrix(true, false);
+              const bounds = new THREE.Box3().setFromObject(child, true);
+              const size = bounds.getSize(new THREE.Vector3());
+              const slab = new THREE.Mesh(new THREE.BoxGeometry(size.x, size.y, size.z));
+              bounds.getCenter(slab.position);
+              collisionGroup.add(slab);
+              colliderCount++;
+              return;
+            }
+            const clone = child.clone();
+            child.updateWorldMatrix(true, false);
+            clone.matrixAutoUpdate = false;
+            clone.matrix.copy(child.matrixWorld);
+            clone.matrixWorld.copy(child.matrixWorld);
+            collisionGroup.add(clone);
+            colliderCount++;
+          }
         }
-        resetPlayer();
-        loadingStatus.textContent = "正在准备植被与光影…";
-        const plants = vegetation(scene,campus,isMobileDevice,shadeRoots,sunDir,sunLight);
-        updateGrass = plants.update;
-        await plants.ready;
-        updateShadows(0, student.root.position, sunDir, true, setupLights.state.playing);
-        await renderFrame.warm?.();
-        worldReady = true;
-        setDownloadProgress(100);
-        loadingStatus.textContent = "校园已就绪";
-        loadingOverlay.setAttribute("aria-busy", "false");
-        setTimeout(() => loadingOverlay.classList.add("hidden"), 350);
+      });
 
+      scene.add(campus);
+      setupLights(campus);
+      updateClock=gateClock(campus, setupLights.getMinutes);
+      updateDetails=photoDetails(scene,campus);
 
-      } catch (e) {
-        console.error("Octree build error:", e);
-        showLoadingError("校园准备失败，请重新加载");
+      setDownloadProgress(83);
+      loadingStatus.textContent = "正在构建碰撞检测…";
+      await nextPaint();
+      if (colliderCount > 0) {
+        // Thresholds live only in the physics group. Coordinates use Blender XY.
+        // Keep the open leaves, landings and exterior walkways accessible.
+        const thresholds = [
+          // x, y, width in X, depth in Y, bottom, top
+          // 科技楼 V318 三组闭门及门间墙垛，玻璃比墙面内退 22 cm。
+          ...[-119.845, -117.045, -114.245].map(x => [x, 73.64, 2.28, .14, 2.24, 5.06]),
+          ...[[-121.7925, 1.615], [-118.445, .52], [-115.645, .52], [-112.2975, 1.615]]
+            .map(([x, w]) => [x, 73.645, w, .59, 2.24, 5.20]),
+          [-168.25, 65.43, 1.50, .14, 1.60, 4.52], // 连廊西入口
+          [-177.5625, 131.07, 4.61, .14, 1.60, 4.62], // 热水房
+          ...[89.50, 104.33].map(y => [-184.08, y, .14, 1.84, 2.40, 4.65]), // 高一寝室旁 V250 外凸门斗门槛
+          ...[134.42, 153.6].map(x => [x, 151.48, 2.04, .14, -.40, 1.96]), // 操场旁
+        ];
+        for (const [x,y,w,d,bottom,top] of thresholds) {
+          const stop = new THREE.Mesh(new THREE.BoxGeometry(w, top-bottom, d));
+          stop.position.set(x, (bottom+top)/2, -y);
+          collisionGroup.add(stop);
+        }
+        worldOctree.fromGraphNode(collisionGroup);
+      } else {
+        worldOctree.fromGraphNode(campus);
       }
-    }, 60);
+      if (urlCamera) applyUrlCamera(urlCamera);
+      else resetPlayer();
+      setDownloadProgress(90);
+      loadingStatus.textContent = "正在准备植被与光影…";
+      const plants = vegetation(scene,campus,isMobileDevice,shadeRoots,sunDir,sunLight);
+      updateGrass = plants.update;
+      await nextPaint();
+      await plants.ready;
+      updateCharacterAndCamera(0.1);
+      setupLights.update(0, camera);
+      updateShadows(0, student.root.position, sunDir, true, setupLights.state.playing);
+      setDownloadProgress(96);
+      loadingStatus.textContent = "正在绘制首帧…";
+      await nextPaint();
+      renderFrame();
+      await nextPaint();
+      if (contextLost) return;
+      clearTimeout(slowLoad);
+      loadingRetry.hidden = true;
+      await Promise.race([studentReady, new Promise(resolve => setTimeout(resolve, 1500))]);
+      worldReady = true;
+      if (!groundView || urlCamera) syncUrlState(true);
+      setTimeout(async () => {
+        try {
+          await extras.start();
+          // Outside inspection points are clamped to the campus until the street has collision.
+          if (urlCamera && urlOutsidePending && extras.active.has('outside')) {
+            urlOutsidePending = false;
+            applyUrlCamera(urlCamera);
+            updateCharacterAndCamera(0.1);
+            syncUrlState(true);
+          } else if (groundView && SPAWN_POS.x < -230 && extras.active.has('outside')) {
+            resetPlayer();
+          }
+        } finally {
+          recycleDecoders();
+        }
+      }, 800);
+      tourToggle.disabled = false;
+      setDownloadProgress(100);
+      loadingStatus.textContent = "校园已就绪";
+      loadingOverlay.setAttribute("aria-busy", "false");
+      setTimeout(() => { if (!contextLost) loadingOverlay.classList.add("hidden"); }, 350);
+    } catch (e) {
+      console.error("Campus setup error:", e);
+      showLoadingError("校园准备失败，请重新加载");
+    }
   },
   (xhr) => {
     const loaded = (xhr.loaded / 1_000_000).toFixed(1);
     if (xhr.total > 0) {
       const ratio = Math.min(1, xhr.loaded / xhr.total);
-      setDownloadProgress(ratio * 100);
+      setDownloadProgress(ratio * 70);
       loadingBytes.textContent = `${loaded}/${(xhr.total / 1_000_000).toFixed(1)}M 已加载`;
-      loadingStatus.textContent = ratio === 1 ? "正在准备校园…" : "正在加载校园…";
+      loadingStatus.textContent = ratio === 1 ? (lite ? "正在读取几何数据…" : "正在解压校园模型与贴图…") : "正在加载校园…";
     } else {
       // Some hosts omit Content-Length: never invent a total or percentage.
       loadingBytes.textContent = `${loaded}M 已加载`;
@@ -536,7 +677,7 @@ gltfLoader.load(
     }
   },
   (err) => {
-    console.error("Failed to load /campus.glb:", err);
+    console.error("Failed to load", campusFile, err);
     showLoadingError("加载失败，请检查网络后重试");
   }
 );
@@ -547,8 +688,18 @@ gltfLoader.load(
 const keyStates = {};
 let campusRoot = null;
 const setupLights = lighting(scene,sunLight,sunDir,hemiLight,ambientLight,isMobileDevice,hdr);
-const updateShadows = campusShadows(scene, sunLight, isMobileDevice, [student.root, bball.ball]);
-const renderFrame = cinematic(renderer,scene,camera,[student.root,bball.ball],isMobileDevice,hdr);
+const updateShadows = campusShadows(scene, sunLight, isMobileDevice, [student.root, paperPlane]);
+const extraLoader = new GLTFLoader();
+if (lite) extraLoader.register(parser => phoneLoader(parser, null, options.get("textures") === "off"));
+else {
+  extraLoader.setDRACOLoader(dracoLoader);
+  extraLoader.setKTX2Loader(ktx2Loader);
+}
+const extras = scenery({
+  scene, world: worldOctree, loader: extraLoader, lite, mobile: isMobileDevice,
+  refresh: () => updateShadows(0, student.root.position, sunDir, true, setupLights.state.playing, true)
+});
+const renderFrame = cinematic(renderer,scene,camera,[student.root,paperPlane],isMobileDevice,hdr);
 const album = memories(scene,camera,student.root);
 
 // ---------------------------------------------------------------------------
@@ -586,9 +737,6 @@ function captureCleanHighResScreenshot() {
     const prevPixelRatio = renderer.getPixelRatio();
     const prevSize = new THREE.Vector2();
     renderer.getSize(prevSize);
-    const prevStudentVisible = student.root.visible;
-    const hideBall = Boolean(bball.holding && bball.ball);
-    const prevBallVisible = bball.ball ? bball.ball.visible : true;
 
     const vw = Math.max(1, window.innerWidth);
     const vh = Math.max(1, window.innerHeight);
@@ -601,8 +749,7 @@ function captureCleanHighResScreenshot() {
 
     let outCanvas = null;
     try {
-      student.root.visible = false;
-      if (hideBall) bball.ball.visible = false;
+      student.root.visible = paperPlane.visible = false;
 
       renderer.setPixelRatio(1);
       renderer.setSize(targetW, targetH, false);
@@ -618,8 +765,7 @@ function captureCleanHighResScreenshot() {
       console.error("High-res screenshot capture failed:", err);
       outCanvas = null;
     } finally {
-      student.root.visible = prevStudentVisible;
-      if (hideBall && bball.ball) bball.ball.visible = prevBallVisible;
+      syncAvatar();
       renderer.setPixelRatio(prevPixelRatio);
       renderer.setSize(prevSize.x, prevSize.y, false);
       renderFrame();
@@ -686,6 +832,10 @@ function captureCleanHighResScreenshot() {
 
 screenshotBtn?.addEventListener("click", (e) => {
   e.stopPropagation();
+  if (moreMenu && !moreMenu.hidden) {
+    moreMenu.hidden = true;
+    moreToggle?.setAttribute("aria-expanded", "false");
+  }
   captureCleanHighResScreenshot();
 });
 let memoryEditor = null;
@@ -718,16 +868,22 @@ let isDragging = false;
 let lastMouseX = 0;
 let lastMouseY = 0;
 
-const viewBadge = document.getElementById("view-badge");
-const flyBadge = document.getElementById("fly-badge");
-const btnFly = document.getElementById("btn-fly");
-const btnView = document.getElementById("btn-view");
-const btnReset = document.getElementById("btn-reset");
+// Minimal HUD, More Menu & Mobile Touch Controls
+const hudEl = document.getElementById("hud");
+const hudHelpToggle = document.getElementById("hud-help-toggle");
+const hudKeysEl = document.getElementById("hud-keys");
+const moreToggle = document.getElementById("more-toggle");
+const moreMenu = document.getElementById("more-menu");
+const menuShareBtn = document.getElementById("menu-share-btn");
+const menuShareState = document.getElementById("menu-share-state");
+const qualityLiteBtn = document.getElementById("quality-lite-btn");
+const qualityStandardBtn = document.getElementById("quality-standard-btn");
+const menuViewBtn = document.getElementById("menu-view-btn");
+const menuViewState = document.getElementById("menu-view-state");
+const menuResetBtn = document.getElementById("menu-reset-btn");
+const envToggleBtn = document.getElementById("env-toggle");
+const envPanelEl = document.getElementById("env-panel");
 
-// Mobile / Portrait HUD elements
-const mobileFlyBadge = document.getElementById("mobile-fly-badge");
-const mBtnView = document.getElementById("m-btn-view");
-const mBtnReset = document.getElementById("m-btn-reset");
 const mBtnFly = document.getElementById("m-btn-fly");
 const mFlyLabel = document.getElementById("m-fly-label");
 const mBtnJump = document.getElementById("m-btn-jump");
@@ -736,6 +892,7 @@ const mBtnDown = document.getElementById("m-btn-down");
 const joyZone = document.getElementById("joy-zone");
 const joyBase = document.getElementById("joy-base");
 const joyKnob = document.getElementById("joy-knob");
+const joyHint = document.querySelector(".joy-hint");
 
 const touchState = {
   joyX: 0,
@@ -755,21 +912,44 @@ function hapticTap() {
   } catch {}
 }
 
-const grip = document.getElementById('m-btn-grip');
-function holdGrip(held) {
-  touchState.grip = held;
-  grip.classList.toggle('pressed', held);
+function setMoreMenuOpen(open) {
+  if (!moreMenu || !moreToggle) return;
+  moreMenu.hidden = !open;
+  moreToggle.setAttribute("aria-expanded", String(open));
+  if (open && envPanelEl && !envPanelEl.hidden) {
+    envPanelEl.hidden = true;
+    envToggleBtn?.setAttribute("aria-expanded", "false");
+    envToggleBtn?.setAttribute("aria-pressed", "false");
+  }
 }
-grip.addEventListener('pointerdown', e => {
-  e.preventDefault();
-  grip.setPointerCapture(e.pointerId);
-  holdGrip(true);
+
+moreToggle?.addEventListener("click", (e) => {
+  e.stopPropagation();
   hapticTap();
+  setMoreMenuOpen(Boolean(moreMenu?.hidden));
 });
-grip.addEventListener('lostpointercapture', () => holdGrip(false));
+
+envToggleBtn?.addEventListener("click", () => {
+  setMoreMenuOpen(false);
+});
+
+document.addEventListener("pointerdown", (e) => {
+  if (!moreMenu || moreMenu.hidden) return;
+  if (moreMenu.contains(e.target) || moreToggle?.contains(e.target)) return;
+  setMoreMenuOpen(false);
+});
+
+hudHelpToggle?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  if (!hudKeysEl || !hudEl) return;
+  const open = hudKeysEl.hidden;
+  hudKeysEl.hidden = !open;
+  hudEl.classList.toggle("hud-expanded", open);
+  hudHelpToggle.setAttribute("aria-expanded", String(open));
+});
+
 window.addEventListener('blur', () => {
   for (const key in keyStates) keyStates[key] = false;
-  holdGrip(false);
   touchState.lookPointerId = null;
   isDragging = false;
 });
@@ -779,44 +959,167 @@ function setColliderFeet(x, y, z) {
   playerCollider.end.set(x, y + PLAYER_HEIGHT - CAPSULE_RADIUS, z);
 }
 
-function sitOnBench() {
-  if (isFlying || parkour.mode || !seatController.sit()) return false;
-  playerVelocity.set(0, 0, 0);
-  playerOnFloor = true;
-  airborneTime = 0;
-  floorNormal.set(0, 1, 0);
-  return true;
+function showTourState() {
+  document.body.classList.toggle("touring", !!tour);
+  tourStop.hidden = !tour;
+  tourToggle.querySelector("span").textContent = !tour ? "自动巡游" : tour.paused ? "继续" : "暂停";
+  tourToggle.title = tour ? "暂停 / 继续巡游（T）" : "从正门开始纸飞机巡游（T）";
+  if (!tour) {
+    tourToggle.parentElement.style.removeProperty("--progress");
+    currentTourLandmark = "";
+    if (tourLandmarkEl) tourLandmarkEl.hidden = true;
+  } else if (tourLandmarkEl) {
+    tourLandmarkEl.hidden = !currentTourLandmark;
+  }
 }
 
-function standUpFromBench() {
-  const out = seatController.stand();
-  if (!out) return false;
-  setColliderFeet(out.x, out.y + 0.02, out.z);
-  playerVelocity.set(0, 0, 0);
-  playerOnFloor = true;
-  airborneTime = 0;
-  floorNormal.set(0, 1, 0);
-  return true;
+function stopTour() {
+  if (!tour) return;
+  tour = null;
+  showTourState();
 }
 
-if (seatController.button) {
-  seatController.button.addEventListener('click', (e) => {
-    e.stopPropagation();
-    hapticTap();
-    if (seatController.sitting) standUpFromBench();
-    else sitOnBench();
-  });
+function toggleTour() {
+  if (!worldReady || album.dialog?.open) return;
+  setMoreMenuOpen(false);
+  if (tour) {
+    tour.paused = !tour.paused;
+  } else {
+    toggleFlightMode(true);
+    if (isFirstPerson) toggleCameraMode();
+    playerVelocity.set(0, 0, 0);
+    playerOnFloor = false;
+    flightCamera = 1;
+    currentTourLandmark = "";
+    tour = { time: 0, paused: false };
+    advanceTour(0);
+  }
+  showTourState();
+}
+
+function advanceTour(dt) {
+  if (!tour.paused) tour.time = Math.min(tourDuration, tour.time + dt);
+  const pose = tour.pose = tourPose(tour.time);
+  visualFeetY = pose.position.y - .96;
+  setColliderFeet(pose.position.x, visualFeetY, pose.position.z);
+  characterYaw = pose.planeYaw;
+  cameraYaw = pose.yaw;
+  cameraPitch = pose.pitch;
+  flightBank = pose.bank / .8;
+  tourToggle.parentElement.style.setProperty("--progress", pose.progress);
+
+  // Smoothly sweep time of day from 07:00 to 22:00 (hitting 18:00 precisely at Tech/Lab Building).
+  if (setupLights?.state) {
+    setupLights.state.playing = false;
+    setupLights.state.minutes = tourMinutes(pose.progress);
+    setupLights.applyState();
+  }
+
+  // Show the single nearest formal building/landmark name at bottom-left.
+  const nextLandmark = nearbyBuilding(pose.position.x, -pose.position.z, currentTourLandmark);
+  if (nextLandmark !== currentTourLandmark) {
+    currentTourLandmark = nextLandmark;
+    if (tourLandmarkNameEl) tourLandmarkNameEl.textContent = nextLandmark;
+    if (tourLandmarkEl) tourLandmarkEl.hidden = !nextLandmark;
+  }
+
+  if (tour.time === tourDuration) {
+    if (pose.position.y <= 4.0) {
+      // Use the actual road surface. Fall back to guided descent if the terrain changes.
+      if (trySnapToGround()) {
+        airborneTime = 0;
+        visualFeetY = playerCollider.start.y - CAPSULE_RADIUS;
+        toggleFlightMode(false);
+      } else {
+        toggleFlightMode();
+      }
+    } else {
+      // End smoothly in high-altitude flight overlooking the 22:00 night campus.
+      stopTour();
+    }
+  }
+}
+
+tourToggle.addEventListener("click", toggleTour);
+tourStop.addEventListener("click", stopTour);
+
+// Deterministic offline video recording mode (?recordTour=1): hides all UI except bottom-right landmark.
+const recordTourMode = new URLSearchParams(location.search).has("recordTour");
+if (recordTourMode) {
+  document.body.classList.add("record-tour");
+}
+window.__tourRecorder = {
+  isReady: () => worldReady,
+  duration: () => tourDuration,
+  start() {
+    document.body.classList.add("record-tour");
+    toggleFlightMode(true);
+    if (isFirstPerson) toggleCameraMode();
+    playerVelocity.set(0, 0, 0);
+    playerOnFloor = false;
+    flightCamera = 1;
+    currentTourLandmark = "";
+    tour = { time: 0, paused: true };
+    showTourState();
+    this.seek(0, 1 / 30);
+  },
+  seek(seconds, dt = 1 / 30) {
+    if (tour) {
+      tour.paused = true;
+      tour.time = Math.min(tourDuration, Math.max(0, seconds));
+      advanceTour(0);
+    } else if (seconds < tourDuration) {
+      this.start();
+      tour.time = Math.max(0, seconds);
+      advanceTour(0);
+    }
+    // Keep bottom-right landmark visible during post-landing hold frames in recording mode.
+    if (recordTourMode && !tour && tourLandmarkEl && tourLandmarkNameEl) {
+      const holdName = nearbyBuilding(playerCollider.start.x, -playerCollider.start.z, currentTourLandmark);
+      tourLandmarkNameEl.textContent = holdName;
+      tourLandmarkEl.hidden = !holdName;
+    }
+    updateCharacterAndCamera(dt);
+    parkour.draw(student.root, isFirstPerson);
+    setupLights.update(dt, camera);
+    updateShadows(dt, student.root.position, sunDir, worldReady, true);
+    const targetExposure = setupLights.exposure();
+    renderer.toneMappingExposure = seconds <= dt
+      ? targetExposure
+      : THREE.MathUtils.damp(renderer.toneMappingExposure, targetExposure, 5, dt);
+    updateClock?.();
+    updateDetails?.(dt, camera);
+    updateGrass?.(camera);
+    student.root.updateMatrixWorld(true);
+    renderFrame();
+    return {
+      time: tour ? tour.time : tourDuration,
+      ended: !tour,
+      landmark: currentTourLandmark || "正门",
+    };
+  },
+};
+
+function syncAvatar() {
+  student.root.visible = !isFirstPerson && !planeMode;
+  paperPlane.visible = !isFirstPerson && planeMode;
+}
+
+function setPlaneMode(enabled) {
+  planeMode = enabled;
+  syncAvatar();
+  if (!enabled) cameraPitch = THREE.MathUtils.clamp(cameraPitch, isFirstPerson ? -1.2 : -.35, isFirstPerson ? 1.2 : 1.15);
 }
 
 function toggleFlightMode(forceState) {
+  stopTour();
   parkour.reset();
-  if (seatController.sitting) standUpFromBench();
-  holdGrip(false);
-  // Explicit state changes are teleports or contact. F toggles a guided descent.
+  // Paper plane is the sole flight mode. F / P toggles takeoff and guided descent.
   if (typeof forceState === "boolean") {
     isFlying = forceState;
     landing = false;
     liftTime = 0;
+    setPlaneMode(forceState);
   } else if (isFlying) {
     landing = !landing;
     liftTime = 0;
@@ -824,17 +1127,16 @@ function toggleFlightMode(forceState) {
     isFlying = true;
     liftTime = playerOnFloor ? .62 : 0;
     playerOnFloor = false;
-    bball.cancelIfBlocked(feetPosVec, characterYaw);
+    if (isFirstPerson && !groundView) toggleCameraMode();
+    setPlaneMode(true);
   }
-  grip.style.display = isFlying ? "none" : "";
-  const action = landing ? "悬停" : isFlying ? "降落" : "飞行";
-  document.getElementById("flight-action").textContent = action;
-  document.getElementById("space-action").textContent = isFlying ? "上升" : "跳跃";
-  document.getElementById("grip-key").style.display = isFlying ? "none" : "";
-  document.getElementById("descend-key").style.display = isFlying ? "" : "none";
-  if (flyBadge) flyBadge.style.display = isFlying ? "inline-flex" : "none";
-  if (btnFly) btnFly.textContent = action + " (F)";
-  if (mobileFlyBadge) mobileFlyBadge.style.display = isFlying ? "inline-flex" : "none";
+  const action = landing ? "悬停" : isFlying ? "降落" : "纸飞机";
+  const flightActionEl = document.getElementById("flight-action");
+  const spaceActionEl = document.getElementById("space-action");
+  const descendKeyEl = document.getElementById("descend-key");
+  if (flightActionEl) flightActionEl.textContent = action;
+  if (spaceActionEl) spaceActionEl.textContent = isFlying ? "上升" : "跳跃";
+  if (descendKeyEl) descendKeyEl.style.display = isFlying ? "" : "none";
   if (mBtnFly) mBtnFly.classList.toggle("active-flight", isFlying);
   if (mFlyLabel) mFlyLabel.textContent = action;
   if (mJumpLabel) mJumpLabel.textContent = isFlying ? "上升" : "跳跃";
@@ -844,40 +1146,169 @@ function toggleFlightMode(forceState) {
 
 function toggleCameraMode() {
   isFirstPerson = !isFirstPerson;
-  student.root.visible = !isFirstPerson;
-  if (viewBadge) viewBadge.textContent = isFirstPerson ? "第一人称" : "第三人称";
-  if (mBtnView) mBtnView.textContent = isFirstPerson ? "第三人称" : "第一人称";
-  cameraPitch = THREE.MathUtils.clamp(cameraPitch, isFirstPerson ? -1.1 : -0.35, 1.15);
+  syncAvatar();
+  if (menuViewState) menuViewState.textContent = (isFirstPerson ? "第一人称" : "第三人称") + " · V";
+  cameraPitch = THREE.MathUtils.clamp(cameraPitch, isFirstPerson ? -1.1 : -0.35, planeMode ? 1.55 : 1.15);
 }
 
-if (groundView) {
+if (groundView && !urlCamera) {
   toggleCameraMode();
   cameraPitch = groundView[4];
 }
 
-function goToBasketballCourt() {
-  seatController.reset();
-  if (isFlying) toggleFlightMode(false);
-  parkour.reset();
-  setColliderFeet(-12.9, 0.06, -148.6);
+function applyUrlCamera(cam) {
+  if (cam.fp !== isFirstPerson) toggleCameraMode();
+  toggleFlightMode(cam.fly);
+  flightCamera = cam.fly ? 1 : 0;
+  cameraYaw = cam.yaw;
+  characterYaw = cam.yaw;
+  cameraPitch = THREE.MathUtils.clamp(cam.pitch, isFirstPerson ? -1.1 : -0.35, planeMode ? 1.55 : 1.15);
+
+  let feetX, feetY, feetZ;
+  if (isFirstPerson) {
+    feetX = cam.x;
+    feetY = cam.y - FIRST_PERSON_EYE_H;
+    feetZ = cam.z;
+  } else {
+    const pivotH = PLAYER_HEIGHT - 0.25;
+    const camDist = 5 + 2.2 * flightCamera;
+    const offsetX = Math.sin(cameraYaw) * Math.cos(cameraPitch) * camDist;
+    const offsetY = Math.sin(cameraPitch) * camDist + 0.65;
+    const offsetZ = Math.cos(cameraYaw) * Math.cos(cameraPitch) * camDist;
+    feetX = cam.x - offsetX;
+    feetY = cam.y - Math.max(0.45, pivotH + offsetY);
+    feetZ = cam.z - offsetZ;
+  }
+  feetX = THREE.MathUtils.clamp(feetX, -309, 260);
+  feetY = THREE.MathUtils.clamp(feetY, -15, 145);
+  feetZ = THREE.MathUtils.clamp(feetZ, -210, 110);
+
+  setColliderFeet(feetX, feetY, feetZ);
   playerVelocity.set(0, 0, 0);
   floorNormal.set(0, 1, 0);
-  visualFeetY = 0.06;
+  visualFeetY = feetY;
   smoothSlopeGrade = 0;
-  cameraYaw = 0;
-  cameraPitch = isFirstPerson ? 0.05 : 0.24;
-  characterYaw = 0;
-  feetPosVec.set(-12.9, 0.06, -148.6);
-  bball.toggleBall(feetPosVec, characterYaw);
+  camera.position.set(cam.x, cam.y, cam.z);
 }
 
-document.getElementById("m-btn-court").addEventListener("click", goToBasketballCourt);
-const btnCourt = document.getElementById("btn-court");
-if (btnCourt) btnCourt.addEventListener("click", goToBasketballCourt);
+let lastUrlKey = "";
+let lastUrlSyncAt = 0;
+const URL_SYNC_INTERVAL_MS = 400;
+
+function formatSignedFixed(val, digits) {
+  const s = val.toFixed(digits);
+  return Number(s) === 0 ? (0).toFixed(digits) : s;
+}
+
+function buildShareUrl() {
+  const cx = formatSignedFixed(camera.position.x, 2);
+  const cy = formatSignedFixed(camera.position.y, 2);
+  const cz = formatSignedFixed(camera.position.z, 2);
+  const normYaw = ((((THREE.MathUtils.radToDeg(cameraYaw) + 180) % 360) + 360) % 360) - 180;
+  const yawDeg = formatSignedFixed(normYaw, 1);
+  const pitchDeg = formatSignedFixed(THREE.MathUtils.radToDeg(cameraPitch), 1);
+  const mins = ((Math.round(setupLights.getMinutes()) % 1440) + 1440) % 1440;
+  const hh = String(Math.floor(mins / 60)).padStart(2, "0");
+  const mm = String(mins % 60).padStart(2, "0");
+  const tStr = `${hh}:${mm}`;
+  const camStr = `${cx},${cy},${cz},${yawDeg},${pitchDeg}`;
+  const key = `${camStr}|${tStr}|${isFirstPerson ? 1 : 0}|${isFlying ? 1 : 0}`;
+
+  const url = new URL(location.href);
+  url.searchParams.set("cam", camStr);
+  url.searchParams.set("t", tStr);
+  if (isFirstPerson) url.searchParams.set("fp", "1");
+  else url.searchParams.delete("fp");
+  if (isFlying) url.searchParams.set("fly", "1");
+  else url.searchParams.delete("fly");
+  if (url.searchParams.has("ground")) url.searchParams.delete("ground");
+
+  const search = url.search
+    .replace(/(cam=[^&]*)/, (m) => m.replace(/%2C/gi, ","))
+    .replace(/(t=[^&]*)/, (m) => m.replace(/%3A/gi, ":"));
+  return { key, nextPath: `${url.pathname}${search}${url.hash}`, fullUrl: `${url.origin}${url.pathname}${search}${url.hash}` };
+}
+
+function syncUrlState(force = false) {
+  if (!worldReady) return;
+  if (groundView && !urlCamera && !force) return;
+  const now = performance.now();
+  if (!force && now - lastUrlSyncAt < URL_SYNC_INTERVAL_MS) return;
+  const { key, nextPath } = buildShareUrl();
+  if (!force && key === lastUrlKey) return;
+  lastUrlKey = key;
+  lastUrlSyncAt = now;
+  try {
+    history.replaceState(null, "", nextPath);
+  } catch {}
+}
+
+let shareResetTimer = null;
+menuShareBtn?.addEventListener("click", async (e) => {
+  e.stopPropagation();
+  hapticTap();
+  syncUrlState(true);
+  const { fullUrl } = buildShareUrl();
+  let copied = false;
+  try {
+    if (navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(fullUrl);
+      copied = true;
+    }
+  } catch {}
+  if (!copied) {
+    try {
+      const ta = document.createElement("textarea");
+      ta.value = fullUrl;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      copied = document.execCommand("copy");
+      document.body.removeChild(ta);
+    } catch {}
+  }
+  if (menuShareState) {
+    menuShareState.textContent = copied ? "已复制" : "已更新地址栏";
+    clearTimeout(shareResetTimer);
+    shareResetTimer = setTimeout(() => {
+      if (menuShareState) menuShareState.textContent = "分享";
+    }, 1800);
+  }
+});
+
+function syncQualityToggleUI() {
+  const isLite = qualityTier === "lite";
+  qualityLiteBtn?.classList.toggle("is-active", isLite);
+  qualityLiteBtn?.setAttribute("aria-pressed", String(isLite));
+  qualityStandardBtn?.classList.toggle("is-active", !isLite);
+  qualityStandardBtn?.setAttribute("aria-pressed", String(!isLite));
+}
+syncQualityToggleUI();
+
+function switchQuality(target) {
+  if (target === qualityTier) return;
+  hapticTap();
+  syncUrlState(true);
+  const url = new URL(location.href);
+  if ((target === "standard" && !isMobileDevice) || (target === "lite" && isMobileDevice)) {
+    url.searchParams.delete("quality");
+  } else {
+    url.searchParams.set("quality", target);
+  }
+  location.assign(url.toString());
+}
+qualityLiteBtn?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  switchQuality("lite");
+});
+qualityStandardBtn?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  switchQuality("standard");
+});
 
 function resetPlayer() {
-  seatController.reset();
-  bball.cancelIfBlocked(feetPosVec, characterYaw);
+  urlOutsidePending = false;
   toggleFlightMode(groundView?.[5] === true);
   setColliderFeet(SPAWN_POS.x, SPAWN_POS.y, SPAWN_POS.z);
   playerVelocity.set(0, 0, 0);
@@ -889,42 +1320,19 @@ function resetPlayer() {
   characterYaw = SPAWN_YAW;
 }
 
-if (btnFly) {
-  btnFly.addEventListener("click", (e) => {
-    e.stopPropagation();
-    toggleFlightMode();
-  });
-}
+menuViewBtn?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  hapticTap();
+  toggleCameraMode();
+  setMoreMenuOpen(false);
+});
 
-if (btnView) {
-  btnView.addEventListener("click", (e) => {
-    e.stopPropagation();
-    toggleCameraMode();
-  });
-}
-
-if (btnReset) {
-  btnReset.addEventListener("click", (e) => {
-    e.stopPropagation();
-    resetPlayer();
-  });
-}
-
-// Mobile Topbar & Action Cluster Listeners (multi-touch safe)
-if (mBtnView) {
-  mBtnView.addEventListener("click", (e) => {
-    e.stopPropagation();
-    hapticTap();
-    toggleCameraMode();
-  });
-}
-if (mBtnReset) {
-  mBtnReset.addEventListener("click", (e) => {
-    e.stopPropagation();
-    hapticTap();
-    resetPlayer();
-  });
-}
+menuResetBtn?.addEventListener("click", (e) => {
+  e.stopPropagation();
+  hapticTap();
+  resetPlayer();
+  setMoreMenuOpen(false);
+});
 if (mBtnFly) {
   mBtnFly.addEventListener("pointerdown", (e) => {
     e.preventDefault();
@@ -1001,6 +1409,7 @@ if (joyZone && joyBase && joyKnob) {
     touchState.joyPointerId = e.pointerId;
     joyZone.setPointerCapture?.(e.pointerId);
     joyBase.classList.add("active");
+    joyHint?.classList.add("is-hidden");
     updateJoyFromPoint(e.clientX, e.clientY);
   });
   joyZone.addEventListener("pointermove", (e) => {
@@ -1035,12 +1444,9 @@ renderer.domElement.addEventListener("pointermove", (e) => {
   const dy = e.clientY - touchState.lookLastY;
   touchState.lookLastX = e.clientX;
   touchState.lookLastY = e.clientY;
+  if (Math.abs(dx) + Math.abs(dy) > 0) stopTour();
   cameraYaw -= dx * 0.0058;
-  cameraPitch = THREE.MathUtils.clamp(
-    cameraPitch + dy * 0.0046,
-    isFirstPerson ? -1.1 : -0.35,
-    1.15
-  );
+  adjustPitch(dy * 0.0046, true);
 });
 const releaseTouchLook = (e) => {
   if (e.pointerId === touchState.lookPointerId) touchState.lookPointerId = null;
@@ -1052,31 +1458,19 @@ renderer.domElement.addEventListener("lostpointercapture", releaseTouchLook);
 window.addEventListener("keydown", (e) => {
   if (album.dialog?.open) return;
   if (e.target && ['INPUT', 'TEXTAREA', 'SELECT'].includes(e.target.tagName)) return;
+  if (e.code === "Escape") setMoreMenuOpen(false);
+  if (e.code === "KeyT" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (!e.repeat) toggleTour();
+    return;
+  }
+  if (tour && !e.ctrlKey && !e.metaKey && /^(Escape|Key[WASDCQPFRE]|Arrow(Up|Down|Left|Right)|Space)$/.test(e.code)) stopTour();
   if (e.code === 'KeyE') {
-    if (seatController.sitting) { standUpFromBench(); return; }
-    if (seatController.hasNearby && sitOnBench()) return;
-    if (bball.pickupIfNear(feetPosVec)) return;
     album.open();
     return;
   }
-  if (e.code === 'KeyB' && !e.repeat) {
-    if (!seatController.sitting && !isFlying && !parkour.mode) {
-      bball.toggleBall(feetPosVec, characterYaw);
-    }
-    return;
-  }
-  if (e.code === 'KeyJ' && !e.repeat) {
-    if (bball.holding && !seatController.sitting && !isFlying && !parkour.mode) {
-      bball.startShoot(feetPosVec, characterYaw);
-    }
-    return;
-  }
-  if (seatController.sitting && ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Space'].includes(e.code)) {
-    standUpFromBench();
-  }
   const wasDown = Boolean(keyStates[e.code]);
   keyStates[e.code] = true;
-  if (e.code === "KeyF" && !wasDown && !e.repeat) toggleFlightMode();
+  if ((e.code === "KeyP" || e.code === "KeyF") && !wasDown && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) toggleFlightMode();
   if (e.code === "KeyV" && !wasDown) toggleCameraMode();
   if (e.code === "KeyR" && !wasDown) resetPlayer();
   if (e.code === "Space") e.preventDefault();
@@ -1084,13 +1478,6 @@ window.addEventListener("keydown", (e) => {
 
 window.addEventListener("keyup", (e) => {
   keyStates[e.code] = false;
-  if (e.code === 'KeyJ' && bball.charging) {
-    bball.releaseShoot(feetPosVec, characterYaw);
-  }
-});
-
-renderer.domElement.addEventListener("contextmenu", (e) => {
-  if (bball.holding) e.preventDefault();
 });
 
 let mouseDownX = 0;
@@ -1105,9 +1492,6 @@ renderer.domElement.addEventListener("mousedown", (e) => {
     lastMouseY = e.clientY;
     mouseDownX = e.clientX;
     mouseDownY = e.clientY;
-  } else if (e.button === 2 && bball.holding && !seatController.sitting && !isFlying && !parkour.mode) {
-    e.preventDefault();
-    bball.startShoot(feetPosVec, characterYaw);
   }
 });
 
@@ -1137,29 +1521,32 @@ window.addEventListener("mouseup", (e) => {
       if (clickedMemory) album.open(clickedMemory);
     }
   }
-  if (e.button === 2 && bball.charging) {
-    bball.releaseShoot(feetPosVec, characterYaw);
-  }
 });
 
+function adjustPitch(delta, touch = false) {
+  const limit = planeMode && isFirstPerson ? Math.PI / 2 - .001 : touch ? 1.15 : 1.2;
+  const min = isFirstPerson ? (touch && !planeMode ? -1.1 : -limit) : touch ? -.35 : -.28;
+  cameraPitch = THREE.MathUtils.clamp(cameraPitch + delta, min, isFirstPerson ? limit : planeMode ? 1.55 : 1.15);
+}
+
 window.addEventListener("mousemove", (e) => {
+  if (tour && (isDragging || document.pointerLockElement === renderer.domElement) &&
+      (e.movementX || e.movementY)) stopTour();
   const sensitivity = 0.0028;
   if (document.pointerLockElement === renderer.domElement) {
     cameraYaw -= e.movementX * sensitivity;
-    cameraPitch += e.movementY * sensitivity;
+    adjustPitch(e.movementY * sensitivity);
   } else if (isDragging) {
     const dx = e.clientX - lastMouseX;
     const dy = e.clientY - lastMouseY;
     lastMouseX = e.clientX;
     lastMouseY = e.clientY;
     cameraYaw -= dx * sensitivity * 1.4;
-    cameraPitch += dy * sensitivity * 1.4;
+    adjustPitch(dy * sensitivity * 1.4);
   } else {
     return;
   }
-  const minPitch = isFirstPerson ? -1.2 : -0.28;
-  const maxPitch = isFirstPerson ? 1.2 : 1.15;
-  cameraPitch = THREE.MathUtils.clamp(cameraPitch, minPitch, maxPitch);
+
 });
 
 window.addEventListener("resize", () => {
@@ -1207,16 +1594,6 @@ function handleControls(dt) {
   const isMoving = moveDir.lengthSq() > 0.001;
   const isRunning = Boolean(keyStates["ShiftLeft"] || keyStates["ShiftRight"] || touchState.joyRun);
 
-  if (seatController.sitting) {
-    if (isMoving || keyStates["Space"] || touchState.jumpHeld) {
-      standUpFromBench();
-    } else {
-      playerVelocity.set(0, 0, 0);
-      characterYaw = lerpAngle(characterYaw, seatController.yaw, Math.min(1, 14 * dt));
-      return;
-    }
-  }
-
   if (isFlying) {
     const flySpeed = landing ? WALK_SPEED : isRunning ? FLY_FAST_SPEED : FLY_SPEED;
     if (isMoving) moveDir.normalize();
@@ -1249,16 +1626,9 @@ function handleControls(dt) {
     return;
   }
 
-  if ((bball.charging || bball.jumping) && bball.desiredYaw.active) {
-    characterYaw = lerpAngle(characterYaw, bball.desiredYaw.yaw, Math.min(1, 14 * dt));
-    playerVelocity.x *= Math.exp(-10 * dt);
-    playerVelocity.z *= Math.exp(-10 * dt);
-    return;
-  }
-
   if (worldReady) {
     if (isMoving) moveDir.normalize();
-    const yaw = parkour.update(dt, keyStates.KeyG || touchState.grip,
+    const yaw = parkour.update(dt, keyStates.KeyG,
       getForwardVector(), moveDir, playerOnFloor);
     if (yaw !== undefined) {
       characterYaw = lerpAngle(characterYaw, yaw, 1 - Math.exp(-15*dt));
@@ -1389,7 +1759,7 @@ function constrainChimneyBase() {
 
 function resolvePlayerCollisions(wasOnFloor) {
   constrainChimneyBase();
-  constrainParking(playerCollider,playerVelocity,CAPSULE_RADIUS,stepOffset);
+  if (extras.active.has("bikes")) constrainParking(playerCollider,playerVelocity,CAPSULE_RADIUS,stepOffset);
   // Bins share a dense decorative mesh. Resolve their cylindrical footprint separately.
   for (const [bx, by, base] of bins) {
     const {x,y,z} = playerCollider.start;
@@ -1415,7 +1785,15 @@ function resolvePlayerCollisions(wasOnFloor) {
       floorNormal.copy(result.normal);
       if (playerVelocity.y < 0) playerVelocity.y = 0;
       if (result.depth >= 1e-5) {
-        if (result.normal.y > 0.65) {
+        // At the art south stairs, the capsule meets a 14 cm nosing at
+        // normal.y ~0.56. Lift it over the edge without a backward impulse.
+        const foot = playerCollider.start;
+        const artSteps = foot.x > 109.65 && foot.x < 111.05 &&
+          Math.abs(foot.z + 125.2) < 3.3 && foot.y < CAPSULE_RADIUS + 0.43;
+        // A rounded contact normal predicts an uphill slope beyond the edge.
+        // Use the horizontal tread so ground snap cannot pull us back down.
+        if (artSteps) floorNormal.set(0, 1, 0);
+        if (result.normal.y > 0.65 || artSteps) {
           // Lift vertically onto walkable slopes without pushing backward.
           const liftY = Math.min(result.depth / result.normal.y, result.depth * 1.5);
           stepOffset.set(0, liftY, 0);
@@ -1441,18 +1819,6 @@ function resolvePlayerCollisions(wasOnFloor) {
 function updatePhysics(dt) {
   if (!worldReady) return;
 
-  if (seatController.sitting) {
-    const t = 1 - Math.exp(-16 * dt);
-    const sx = THREE.MathUtils.lerp(playerCollider.start.x, seatController.seatPos.x, t);
-    const sy = THREE.MathUtils.lerp(playerCollider.start.y - CAPSULE_RADIUS, seatController.seatPos.y, t);
-    const sz = THREE.MathUtils.lerp(playerCollider.start.z, seatController.seatPos.z, t);
-    setColliderFeet(sx, sy, sz);
-    playerVelocity.set(0, 0, 0);
-    playerOnFloor = true;
-    airborneTime = 0;
-    return;
-  }
-
   const wasOnFloor = playerOnFloor;
 
   // Eliminate tiny sub-millimeter horizontal drift when standing still
@@ -1477,6 +1843,7 @@ function updatePhysics(dt) {
     deltaPos.copy(playerVelocity).multiplyScalar(dt);
   }
 
+  const insideMarket = playerCollider.start.x < -230;
   playerCollider.translate(deltaPos);
   resolvePlayerCollisions(wasOnFloor);
   if (isFlying && playerOnFloor && deltaPos.y < 0) toggleFlightMode(false);
@@ -1489,9 +1856,11 @@ function updatePhysics(dt) {
 
   // Keep player inside campus bounds & prevent falling out of world or flying too high
   const pos = playerCollider.start;
-  const clampedX = THREE.MathUtils.clamp(pos.x, -230, 260);
+  // Extend only across the storefront strip, never into the blocks behind it.
+  const market = extras.active.has('outside') && (insideMarket || (pos.z >= -23 && pos.z <= 23));
+  const clampedX = THREE.MathUtils.clamp(pos.x, market ? -309 : -230, 260);
   const clampedY = THREE.MathUtils.clamp(pos.y, -20, 145);
-  const clampedZ = THREE.MathUtils.clamp(pos.z, -210, 110);
+  const clampedZ = market && clampedX < -230 ? THREE.MathUtils.clamp(pos.z, -23, 23) : THREE.MathUtils.clamp(pos.z, -210, 110);
   if (clampedX !== pos.x || clampedY !== pos.y || clampedZ !== pos.z) {
     playerCollider.translate(new THREE.Vector3(clampedX - pos.x, clampedY - pos.y, clampedZ - pos.z));
   }
@@ -1513,16 +1882,24 @@ function updateCharacterAndCamera(dt) {
     visualFeetY = THREE.MathUtils.clamp(visualFeetY, feetY - 0.35, feetY + 0.35);
   }
 
-  student.root.position.set(feetX, visualFeetY + bball.jumpOffset, feetZ);
+  student.root.position.set(feetX, visualFeetY, feetZ);
   student.root.rotation.y = characterYaw;
+  if (planeMode) {
+    paperPlane.position.set(feetX, visualFeetY + .96, feetZ);
+    const pitch = THREE.MathUtils.clamp(playerVelocity.y * .046, -.48, .48);
+    paperPlane.rotation.set(tour ? tour.pose.nose : THREE.MathUtils.damp(paperPlane.rotation.x, pitch, 7, dt),
+      characterYaw, flightBank * .8, "YXZ");
+  }
   if (!isFlying) flightBank = 0;
-  flightCamera = THREE.MathUtils.damp(flightCamera, isFlying && !landing ? 1 : 0, 4, dt);
+  flightCamera = tour
+    ? THREE.MathUtils.smoothstep(tourDuration - tour.time, 0, 3)
+    : THREE.MathUtils.damp(flightCamera, isFlying && !landing ? 1 : 0, 4, dt);
 
-  // Walking / running / jumping / flying / sitting animation
+  // Walking / running / jumping / flying animation
   const horizSpeed = Math.hypot(playerVelocity.x, playerVelocity.z);
   lastHorizSpeed = horizSpeed;
   let targetGrade = 0;
-  if (playerOnFloor && !seatController.sitting && horizSpeed > 0.25) {
+  if (playerOnFloor && horizSpeed > 0.25) {
     const dirX = playerVelocity.x / horizSpeed;
     const dirZ = playerVelocity.z / horizSpeed;
     const surfGrade = -(floorNormal.x * dirX + floorNormal.z * dirZ) / Math.max(0.55, floorNormal.y);
@@ -1534,11 +1911,10 @@ function updateCharacterAndCamera(dt) {
   }
   smoothSlopeGrade = THREE.MathUtils.lerp(smoothSlopeGrade, targetGrade, 1 - Math.exp(-10 * dt));
 
-  const isAirborne = !isFlying && !seatController.sitting && airborneTime > 0.14;
+  const isAirborne = !isFlying && airborneTime > 0.14;
   if (customAvatarMixer) {
     customAvatarMixer.update(dt);
     if (isFlying || isAirborne) playAvatarAnim("jump");
-    else if (seatController.sitting) playAvatarAnim("idle");
     else if (horizSpeed > WALK_SPEED + 1.0) playAvatarAnim("run");
     else if (horizSpeed > 0.25) playAvatarAnim("walk");
     else playAvatarAnim("idle");
@@ -1550,20 +1926,12 @@ function updateCharacterAndCamera(dt) {
       flying: isFlying,
       bank: flightBank,
       flare: playerVelocity.y < 0 ? 1 - THREE.MathUtils.smoothstep(clearance, .1, 2) : 0,
-      mode: seatController.sitting ? 'sit' : parkour.mode,
+      mode: parkour.mode,
       elevation: parkour.elevation,
       slope: smoothSlopeGrade,
-      airborne: !playerOnFloor && !seatController.sitting && (airborneTime > .075 || playerVelocity.y > 1),
+      airborne: !playerOnFloor && (airborneTime > .075 || playerVelocity.y > 1),
       run: THREE.MathUtils.smoothstep(horizSpeed, WALK_SPEED, RUN_SPEED),
-      basketball: bball.rigState,
     });
-  } else if (seatController.sitting) {
-    student.bodyGroup.rotation.x = THREE.MathUtils.lerp(student.bodyGroup.rotation.x, -0.06, 10 * dt);
-    student.leftLeg.rotation.x = THREE.MathUtils.lerp(student.leftLeg.rotation.x, -1.45, 10 * dt);
-    student.rightLeg.rotation.x = THREE.MathUtils.lerp(student.rightLeg.rotation.x, -1.45, 10 * dt);
-    student.leftArm.rotation.x = THREE.MathUtils.lerp(student.leftArm.rotation.x, -0.45, 10 * dt);
-    student.rightArm.rotation.x = THREE.MathUtils.lerp(student.rightArm.rotation.x, -0.45, 10 * dt);
-    student.bodyGroup.position.y = THREE.MathUtils.lerp(student.bodyGroup.position.y, -0.28, 10 * dt);
   } else if (isFlying) {
     // Smooth gliding / superhero flight pose
     const tilt = Math.min(0.45, horizSpeed * 0.025);
@@ -1603,7 +1971,7 @@ function updateCharacterAndCamera(dt) {
 
   // Update Camera (1st-person eye height vs. smooth 3rd-person orbit follow)
   if (isFirstPerson) {
-    const eyeY = seatController.sitting ? seatController.seatTopY + 0.72 : visualFeetY + bball.jumpOffset + FIRST_PERSON_EYE_H;
+    const eyeY = visualFeetY + FIRST_PERSON_EYE_H;
     camera.position.set(feetX, eyeY, feetZ);
     const lookTarget = new THREE.Vector3(
       feetX - Math.sin(cameraYaw) * Math.cos(cameraPitch),
@@ -1612,18 +1980,19 @@ function updateCharacterAndCamera(dt) {
     );
     camera.lookAt(lookTarget);
   } else {
-    const pivotH = seatController.sitting ? 1.02 : PLAYER_HEIGHT - 0.25;
+    const pivotH = PLAYER_HEIGHT - 0.25;
     const pivot = new THREE.Vector3(feetX, visualFeetY + pivotH, feetZ);
-    const camDist = seatController.sitting ? 4.2 : 5 + 2.2 * flightCamera;
+    const camDist = 5 + 2.2 * flightCamera;
     const offsetX = Math.sin(cameraYaw) * Math.cos(cameraPitch) * camDist;
-    const offsetY = Math.sin(cameraPitch) * camDist + (seatController.sitting ? 0.45 : 0.65);
+    const offsetY = Math.sin(cameraPitch) * camDist + 0.65;
     const offsetZ = Math.cos(cameraYaw) * Math.cos(cameraPitch) * camDist;
     const desiredCamPos = new THREE.Vector3(
       pivot.x + offsetX,
       Math.max(visualFeetY + 0.45, pivot.y + offsetY),
       pivot.z + offsetZ
     );
-    camera.position.lerp(desiredCamPos, Math.min(1, 14 * dt));
+    if (tour) camera.position.copy(desiredCamPos);
+    else camera.position.lerp(desiredCamPos, Math.min(1, 14 * dt));
     camera.lookAt(pivot);
   }
 }
@@ -1635,35 +2004,45 @@ const clock = new THREE.Clock();
 
 function animate() {
   requestAnimationFrame(animate);
-  const frameDt = Math.min(0.05, clock.getDelta());
+  const elapsed = clock.getDelta();
+  if (!worldReady || contextLost || recordTourMode) return;
+  const frameDt = Math.min(0.05, elapsed);
   if (album.dialog?.open) {
     renderFrame();
     return;
   }
-  clearance = Infinity;
-  if (isFlying && worldReady) {
-    snapRay.origin.copy(playerCollider.start);
-    const hit = worldOctree.rayIntersect(snapRay);
-    if (hit) clearance = Math.max(0, hit.distance - CAPSULE_RADIUS);
-  }
-  const subDt = frameDt / STEPS_PER_FRAME;
+  if (tour) {
+    advanceTour(Math.min(.15, elapsed));
+  } else {
+    clearance = Infinity;
+    if (isFlying && worldReady) {
+      snapRay.origin.copy(playerCollider.start);
+      const hit = worldOctree.rayIntersect(snapRay);
+      if (hit) clearance = Math.max(0, hit.distance - CAPSULE_RADIUS);
+    }
+    const subDt = frameDt / STEPS_PER_FRAME;
 
-  for (let i = 0; i < STEPS_PER_FRAME; i++) {
-    handleControls(subDt);
-    updatePhysics(subDt);
+    for (let i = 0; i < STEPS_PER_FRAME; i++) {
+      handleControls(subDt);
+      updatePhysics(subDt);
+    }
   }
-
   updateCharacterAndCamera(frameDt);
   parkour.draw(student.root, isFirstPerson);
   setupLights.update(frameDt, camera);
   updateShadows(frameDt, student.root.position, sunDir, worldReady, setupLights.state.playing);
+  const targetExposure = setupLights.exposure();
   renderer.toneMappingExposure = THREE.MathUtils.damp(
-    renderer.toneMappingExposure, setupLights.exposure(), 5, frameDt
+    renderer.toneMappingExposure, targetExposure, 5, frameDt
   );
   updateClock?.();
   updateDetails?.(frameDt,camera);
   updateGrass?.(camera);
   if (worldReady) {
+    if (urlOutsidePending && (Math.abs(playerVelocity.x) > 0.1 || Math.abs(playerVelocity.z) > 0.1)) {
+      urlOutsidePending = false;
+    }
+    syncUrlState(false);
     album.update(playerCollider.start, frameDt);
     memoryEditor?.update?.(frameDt);
     feetPosVec.set(
@@ -1671,10 +2050,8 @@ function animate() {
       playerCollider.start.y - CAPSULE_RADIUS,
       playerCollider.start.z
     );
-    seatController.update(feetPosVec, !isFlying && !parkour.mode && playerOnFloor);
-    updateTrackDust(frameDt, feetPosVec, characterYaw, lastHorizSpeed, !isFlying && !parkour.mode && playerOnFloor && !seatController.sitting);
+    updateTrackDust(frameDt, feetPosVec, characterYaw, lastHorizSpeed, !isFlying && !parkour.mode && playerOnFloor);
     student.root.updateMatrixWorld(true);
-    bball.update(frameDt, feetPosVec, characterYaw, lastHorizSpeed, !isFlying && !parkour.mode && !seatController.sitting);
   }
   renderFrame();
 }

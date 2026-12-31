@@ -77,22 +77,21 @@ export function installContact(campus,power){
           float dirt=clamp(.57+.19*sin(3.7*s)+.13*sin(11.1*s+height*18.)+.08*sin(s*39.),0.,1.);
           float dust=(1.-upFacing)*nearWall*(1.-smoothstep(.02,.17+.42*dirt,height))*dirt;
           outgoingLight*=1.-farFade*(vec3(shade)+dust*vec3(.14,.18,.23));
-          // Warm spill along the two legs of the sheltered passage.
+          // Warm spill along the two legs of the sheltered passage (V268 4.0m widened 6-pillar 5-bay layout).
           if(siteXY.x < -157. && siteXY.x > -172. && siteXY.y>63. && siteXY.y<86.){
-            vec2 ns=siteXY-vec2(-168.25,68.2);
-            ns.y-=4.2*clamp(floor(ns.y/4.2+.5),0.,3.);
-            vec2 ew=siteXY-vec2(-162.1,82.25);
-            float r2=min(dot(ns,ns),dot(ew,ew));
-            float spread=1.15+.29*abs(4.7-wallPos.y);
+            vec2 ns=siteXY-vec2(-168.10,67.65);
+            ns.y-=3.6*clamp(floor(ns.y/3.6+.5),0.,3.);
+            vec2 ns5=siteXY-vec2(-168.10,82.04);
+            vec2 ew=siteXY-vec2(-162.34,82.04);
+            float r2=min(min(dot(ns,ns),dot(ns5,ns5)),dot(ew,ew));
+            float spread=1.45+.29*abs(4.7-wallPos.y);
             float light=exp(-r2/(spread*spread))*(1.-smoothstep(4.8,5.5,wallPos.y));
             outgoingLight+=light*vec3(1.,.88,.68)*(.106+.19*localPower);
-            float colX=abs(abs(siteXY.x+168.25)-.91);
-            float colY=abs(mod(siteXY.y-66.1+2.1,4.2)-2.1);
+            float colX=abs(abs(siteXY.x+168.10)-1.73);
+            float colY5=abs(siteXY.y-65.85-3.6*clamp(floor((siteXY.y-65.85)/3.6+.5),0.,4.));
+            float colY=min(colY5,abs(siteXY.y-83.83));
             float edge=max(colX,colY);
             outgoingLight*=1.-.38*exp(-max(edge-.31,0.)*5.)*(1.-smoothstep(1.27,1.95,wallPos.y));
-          }
-          if(siteXY.x > -180.2 && siteXY.x < -173. && abs(siteXY.y-134.9)<3.9){
-            outgoingLight+=vec3(.075,.088,.085)*exp(-.32*abs(siteXY.x+176.5));
           }
           if(siteXY.x > -170.14 && siteXY.x < -161.4 && abs(siteXY.y-63.3)<2.05){
             outgoingLight+=vec3(.12,.107,.08)*(.75+localPower)*exp(-.24*abs(siteXY.y-63.3));

@@ -1,11 +1,11 @@
 import * as T from 'three';
-import { softDisk, waterTime } from './lighting.js';
+import { softDisk, waterTime, fountainOn } from './lighting.js';
 import { envUniforms } from './environment.js';
 import layout from './data/layout_overrides.json';
 
 // Recover tyre contacts from the merged mesh so moving a bike in Blender moves
 // its shadow too. All parked wheels sit on the same upper terrace.
-function wheelShadows(scene,geometry) {
+export function wheelShadows(scene,geometry) {
   geometry.computeBoundingBox();
   const floor=geometry.boundingBox.min.y;
   const points=geometry.attributes.position;
@@ -27,6 +27,53 @@ function wheelShadows(scene,geometry) {
     sum.y=floor+.005;
     shade.setMatrixAt(i,new T.Matrix4().makeRotationX(-Math.PI/2).setPosition(sum));
   });
+  scene.add(shade);
+}
+
+// Compute wheel contact shadows directly from instanced bike prototypes & matrices.
+export function wheelShadowsInstanced(scene, tyreEntries) {
+  const worldContacts = [];
+  const tmp = new T.Vector3();
+  const mat = new T.Matrix4();
+  let minY = Infinity;
+  for (const { geometry, matrices } of tyreEntries) {
+    geometry.computeBoundingBox();
+    const localFloor = geometry.boundingBox.min.y;
+    const points = geometry.attributes.position;
+    const localClusters = [];
+    for (let i = 0; i < points.count; i++) {
+      if (points.getY(i) > localFloor + 0.03) continue;
+      const p = new T.Vector3().fromBufferAttribute(points, i);
+      const cl = localClusters.find(c => c.origin.distanceToSquared(p) < 0.09);
+      if (cl) {
+        cl.sum.add(p);
+        cl.n++;
+      } else {
+        localClusters.push({ origin: p, sum: p.clone(), n: 1 });
+      }
+    }
+    const localPts = localClusters.map(c => c.sum.divideScalar(c.n));
+    for (const mArr of matrices) {
+      mat.fromArray(mArr);
+      for (const lp of localPts) {
+        tmp.copy(lp).applyMatrix4(mat);
+        if (tmp.y < minY) minY = tmp.y;
+        worldContacts.push(tmp.clone());
+      }
+    }
+  }
+  const grounded = worldContacts.filter(p => p.y <= minY + 0.12);
+  if (!grounded.length) return;
+  const shade = new T.InstancedMesh(
+    new T.PlaneGeometry(1.12, 1.12),
+    new T.MeshBasicMaterial({ color: 0x1c140e, map: softDisk(), transparent: true, opacity: 0.68, depthWrite: false }),
+    grounded.length
+  );
+  grounded.forEach((p, i) => {
+    p.y = minY + 0.005;
+    shade.setMatrixAt(i, new T.Matrix4().makeRotationX(-Math.PI / 2).setPosition(p));
+  });
+  shade.instanceMatrix.needsUpdate = true;
   scene.add(shade);
 }
 
@@ -161,7 +208,7 @@ export function photoDetails(scene,campus) {
 
   // -------------------------------------------------------------------------
   // Realistic Central Plaza Fountain:
-  //   1. 24 smooth camera-facing volumetric water-jet ribbons (zero poly kinks)
+  //   1. 48 smooth camera-facing volumetric water-jet ribbons (zero poly kinks)
   //   2. Fine sparkling aerated spray droplets
   //   3. Soft sunlit water-mist halo
   //   4. Lively bouncing splash crowns at each jet's landing spot
@@ -171,7 +218,7 @@ export function photoDetails(scene,campus) {
   fountainGroup.position.set(cx,0,-cy);
   scene.add(fountainGroup);
 
-  const JETS=24;
+  const JETS=48;
 
   // 1. Smooth animated volumetric water-jet ribbons (44 segments per arc)
   const SEGS=44;
@@ -214,7 +261,7 @@ export function photoDetails(scene,campus) {
       vec3 jetPos(float a, float t){
         float r=9.16-2.38*t;
         float peak=1.72+.20*cos(3.*a)+.03*sin(time*2.6+a*5.);
-        float h=mix(.14,.20,t)+4.*t*(1.-t)*peak;
+        float h=mix(.31,.20,t)+4.*t*(1.-t)*peak;
         return vec3(r*cos(a),h,-r*sin(a));
       }
       void main(){
@@ -268,7 +315,7 @@ export function photoDetails(scene,campus) {
   });
   fountainGroup.add(new T.Mesh(ribbonGeo,ribbonMat));
 
-  // 2. Fine sparkling spray droplets (24 * 240 = 5,760 crisp water beads)
+  // 2. Fine sparkling spray droplets (48 * 240 = 11,520 crisp water beads)
   const dropCount=JETS*240;
   const dropGeo=new T.BufferGeometry();
   const dropData=new Float32Array(dropCount*4); // (angle, phase, seed1, seed2)
@@ -296,7 +343,7 @@ export function photoDetails(scene,campus) {
         float spread=pow(t,1.15);
         float r=9.16-t*(2.38+.36*s1)+s2*.14*spread;
         float peak=1.72+.20*cos(3.*a)+s1*.16;
-        float h=mix(.14,.20,t)+4.*t*(1.-t)*peak+s2*.09*spread;
+        float h=mix(.31,.20,t)+4.*t*(1.-t)*peak+s2*.09*spread;
         a+=(.018*s2+.008*sin(time*1.7+s1*9.))*spread;
         vec4 mv=modelViewMatrix*vec4(r*cos(a),h,-r*sin(a),1.);
         gl_Position=projectionMatrix*mv;
@@ -344,7 +391,7 @@ export function photoDetails(scene,campus) {
         float t=fract(ph+time*(.52+s1*.08));
         float r=9.16-t*2.38+s1*.28*t;
         float peak=1.72+.20*cos(3.*a);
-        float h=mix(.14,.22,t)+4.*t*(1.-t)*peak+.16*t*abs(s2);
+        float h=mix(.31,.22,t)+4.*t*(1.-t)*peak+.16*t*abs(s2);
         a+=.032*s2*t;
         vec4 mv=modelViewMatrix*vec4(r*cos(a),h,-r*sin(a),1.);
         gl_Position=projectionMatrix*mv;
@@ -371,7 +418,7 @@ export function photoDetails(scene,campus) {
   for(let i=0;i<splashCount;i++){
     splashData[i*4]=(i%JETS)*Math.PI*2/JETS;
     splashData[i*4+1]=((i*53)%splashCount)/splashCount;
-    splashData[i*4+2]=((i*29)%64)/64*Math.PI*2; // radial splash azimuth
+    splashData[i*4+2]=((Math.floor(i/JETS)*29+(i%JETS)*13)%64)/64*Math.PI*2; // radial splash azimuth
     splashData[i*4+3]=Math.abs(Math.sin(i*113.7)); // speed/height seed
   }
   splashGeo.setAttribute('position',new T.BufferAttribute(new Float32Array(splashCount*3),3));
@@ -409,13 +456,13 @@ export function photoDetails(scene,campus) {
 
   return (dt,camera)=>{
     time.value+=dt;
-    waterTime.value=time.value;
+    if(fountainOn.value) waterTime.value=time.value;
     if(Math.hypot(camera.position.x-141,camera.position.z+40.95)<95){
       for(const update of flags) update(time.value);
     }
     const distance = camera.position.distanceTo(fountainGroup.position);
     const height = T.MathUtils.smoothstep(camera.position.y, 4, 55);
     uSprayFade.value = 1 - T.MathUtils.smoothstep(distance, 52 + 18*height, 78 + 28*height);
-    fountainGroup.visible = envUniforms.uSnow.value < .5 && uSprayFade.value > 0;
+    fountainGroup.visible = !!fountainOn.value && uSprayFade.value > 0;
   };
 }

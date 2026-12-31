@@ -1,5 +1,8 @@
 import * as T from 'three';
+import estateTrees from './data/estateTrees239.json';
+import estateShrubs from './data/estateShrubs262.json';
 import { envUniforms } from './environment.js';
+import { DEFAULT_WILLOW_PARAMS, mountWillowTuner } from './willowTuner.js';
 
 const deciduousShootMeshes = [];
 const winterWillowMeshes = [];
@@ -134,7 +137,7 @@ function classifyDeciduous(tree) {
   return f < 0.55 ? 'willow' : 'poplar';
 }
 
-function botanical(kind, variant) {
+function botanical(kind, variant, mature = false, willowParams = null) {
   const isPine = kind === 'pine';
   const isPoplar = kind === 'poplar';
   const isWillow = kind === 'willow';
@@ -192,12 +195,12 @@ function botanical(kind, variant) {
   }
 
   // Curved leaf-cluster card (for poplar, pine, bush)
-  function card(root, angle, length, rise, width, twist, center, radX, radY, bend = 0.08) {
+  function card(root, angle, length, rise, width, twist, center, radX, radY, bend = 0.08, tint = [1, 1.01, 0.94], ao = 1.0) {
     const dir = polar(angle, length, rise);
     const dirNorm = dir.clone().normalize();
     const side = polar(angle + Math.PI / 2, width * 0.5, 0).applyAxisAngle(dirNorm, twist);
     const tip = root.clone().add(dir);
-    const baseShade = 0.86 + rng() * 0.26;
+    const baseShade = (0.86 + rng() * 0.26) * ao;
     const sections = [0, 0.48, 1];
     for (const w of sections) {
       for (const u of [0, 1]) {
@@ -205,8 +208,8 @@ function botanical(kind, variant) {
         const p = root.clone().lerp(tip, w)
           .addScaledVector(side, (2 * u - 1) * (0.74 + 0.28 * arch));
         p.y -= length * bend * arch;
-        const { normal, light } = crownLighting(p, center, radX, radY, baseShade, 0.10 * w);
-        tips.point(p, normal, [light, light * 1.01, light * 0.94], u, w);
+        const { normal, light } = crownLighting(p, center, radX, radY, baseShade, 0.12 * w);
+        tips.point(p, normal, [light * tint[0], light * tint[1], light * tint[2]], u, w);
       }
       if (w > 0) {
         const k = tips.count - 4;
@@ -220,29 +223,52 @@ function botanical(kind, variant) {
     const outDir = polar(outAngle, 1, 0);
     const side = polar(outAngle + Math.PI / 2, width * 0.5, 0);
     const baseShade = 0.86 + rng() * 0.24;
+    // 随机微风侧偏量，打破垂直死板感
+    const swayAmp = (rng() - 0.5) * 0.35 * width;
+    const swayPhase = rng() * Math.PI * 2;
+
     const segs = [0, 0.20, 0.45, 0.72, 1.0];
+    const uSteps = [0, 0.5, 1]; // 增加中间点，让横向真正拱起
+
     for (const w of segs) {
-      // Smooth fountain arch: rises gently over first 20%, sweeps outward, then cascades softly downward
       const outOffset = outwardArc * Math.sin(Math.min(1, w * 1.25) * Math.PI * 0.52)
         + 0.06 * Math.sin(w * Math.PI * 1.6);
       const archRise = crestLift * Math.sin(Math.min(1, w * 2.2) * Math.PI * 0.5) * (1.0 - w);
       const dropY = archRise - length * Math.pow(w, 1.28);
-      const widthTap = 0.82 + 0.22 * Math.sin(w * Math.PI * 0.85) - 0.18 * w;
-      for (const u of [0, 1]) {
-        const edge = Math.abs(2 * u - 1);
+
+      // 关键修改：顶部收窄(0.42)，中段蓬松，底部收尖，消除树顶锯齿
+      const widthTap = 0.42 + 0.65 * Math.sin(w * Math.PI * 0.85) - 0.22 * w;
+      // 随下落逐渐增强的轻微侧摆
+      const lateralSway = swayAmp * Math.pow(w, 1.4) + 0.05 * width * Math.sin(w * Math.PI * 2.0 + swayPhase);
+
+      for (const u of uSteps) {
+        const edge = Math.abs(2 * u - 1); // u=0.5 时为 0（凸出），两边为 1（向后弯）
         const p = top.clone()
           .addScaledVector(outDir, outOffset)
-          .addScaledVector(side, (2 * u - 1) * widthTap);
-        // Round the plume across its width so top & shoulders form a soft organic dome
-        p.y += dropY - edge * (1.0 - w * 0.75) * 0.24 * width;
-        p.addScaledVector(outDir, -edge * 0.14 * width);
-        const { normal, light } = crownLighting(p, center, radX, radY, baseShade, 0.10 * (1 - w));
-        // v = 1 at top attachment, v = 0 at bottom hanging tips (matches willow_fronds.webp)
-        tips.point(p, normal, [light * 1.00, light * 1.02, light * 0.92], u, 1.0 - w);
+          .addScaledVector(side, (2 * u - 1) * widthTap + lateralSway);
+
+        // 中间高、两边略垂且向后包拢，形成蓬松体积
+        p.y += dropY - edge * (1.0 - w * 0.65) * 0.28 * width;
+        p.addScaledVector(outDir, -edge * 0.22 * width);
+
+        const { normal, light } = crownLighting(p, center, radX, radY, baseShade, 0.18 * (1 - w));
+
+        // 顶部偏暖黄绿(受光通透)，下部略偏冷绿
+        const topWarmth = (1.0 - w) * 0.10;
+        const r = light * (0.98 + topWarmth);
+        const g = light * (1.04 + topWarmth * 0.5);
+        const b = light * (0.86 - topWarmth * 0.3);
+
+        tips.point(p, normal, [r, g, b], u, 1.0 - w);
       }
+
       if (w > 0) {
-        const k = tips.count - 4;
-        tips.idx.push(k, k + 1, k + 2, k + 2, k + 1, k + 3);
+        // 每行现在是 3 个顶点，拼 2 个四边形（4 个三角形）
+        const k = tips.count - 6;
+        tips.idx.push(
+          k, k + 1, k + 3,     k + 3, k + 1, k + 4, // 左半片
+          k + 1, k + 2, k + 4, k + 4, k + 2, k + 5  // 右半片
+        );
       }
     }
   }
@@ -278,58 +304,89 @@ function botanical(kind, variant) {
     const leanX = (rng() - 0.5) * 0.14;
     const leanZ = (rng() - 0.5) * 0.14;
     const axis = y => v(leanX * (y / 8.2), y, leanZ * (y / 8.2));
+
     // Lower wrapped trunk + upper reddish flaky trunk
-    stem(axis(-0.08), axis(0.28), radius * 1.24, radius * 1.10, 12, 'wrap');
-    stem(axis(0.28), axis(2.60), radius * 1.10, 0.078, 12, 'wrap');
+    stem(axis(-0.08), axis(0.28), radius * 1.24, radius * 1.10, 12, mature ? false : 'wrap');
+    stem(axis(0.28), axis(2.60), radius * 1.10, 0.078, 12, mature ? false : 'wrap');
     stem(axis(2.60), axis(5.40), 0.078, 0.044, 10);
     stem(axis(5.40), axis(8.30), 0.044, 0.011, 8);
+
     // 4 wooden support braces + collar
-    for (let i = 0; i < 4; i++) {
+    for (let i = 0; !mature && i < 4; i++) {
       const a = i * TAU / 4 + 0.32;
       stem(polar(a, 1.23, -0.06), axis(2.58).add(polar(a, 0.082, 0)), 0.044, 0.032, 7, 'white');
     }
-    stem(axis(2.46), axis(2.55), 0.165, 0.142, 12);
+    if (!mature) stem(axis(2.46), axis(2.55), 0.165, 0.142, 12);
 
     const crownCenter = v(leanX * 0.65, 5.55, leanZ * 0.65);
-    // 58 whorled pine boughs with slight sag and upturned needle-cluster rosettes
-    const boughs = 58;
+
+    // 固化松树参数（用户精调）
+    const pineInnerTint = [0.294, 0.627, 0.565]; // #4ba090
+    const pineOuterTint = [0.424, 0.918, 0.792]; // #6ceaca
+    const coreCount = 18;
+    const boughs = 46;
+    const cScale = 0.85;
+
+    // 1. 新增：沿树干的暗色内核簇，专门堵住中间透天缝隙
+    for (let i = 0; i < coreCount; i++) {
+      const t = i / Math.max(1, coreCount);
+      const a = i * 2.39996 + rng() * 0.4;
+      const root = axis(2.85 + 4.95 * t);
+      const coreLen = (0.48 + 0.35 * (1 - t)) * (0.85 + 0.3 * rng()) * cScale;
+      const coreW = coreLen * 0.95;
+      card(root, a, coreLen, 0.05 + rng() * 0.15, coreW, (rng() - 0.5) * 1.2, crownCenter, 2.3, 2.9, -0.05, pineInnerTint, 0.52 + 0.15 * t);
+    }
+
+    // 2. 加密大枝：58 -> 74
     for (let k = 0; k < boughs; k++) {
       const t = k / boughs;
-      const a = k * 2.39996 + rng() * 0.52;
-      const p = axis(2.68 + 5.42 * t + rng() * 0.14);
-      const r = (2.32 - 1.32 * t - 0.85 * t * t) * (0.76 + 0.34 * rng());
-      const d = polar(a, r, (rng() - 0.38) * 0.42 + t * 0.38);
+      const a = k * 2.39996 + rng() * 0.45;
+      const p = axis(2.62 + 5.48 * t + rng() * 0.12);
+      const r = (2.38 - 1.30 * t - 0.86 * t * t) * (0.78 + 0.32 * rng());
+      const d = polar(a, r, (rng() - 0.42) * 0.40 + t * 0.38);
       const mid = p.clone().addScaledVector(d, 0.52);
-      mid.y -= 0.095 * r; // natural pine bough sag
+      mid.y -= 0.11 * r; // 略微增加下垂感，让树冠更厚重
       const end = p.clone().add(d);
-      end.y += 0.045 * r; // upturned pine shoot tip
+      end.y += 0.055 * r;
       stem(p, mid, 0.026 - 0.015 * t, 0.013, 5);
       stem(mid, end, 0.013, 0.004, 4);
 
-      // Dense volumetric crossed needle rosettes along each bough
-      const count = 6 + Math.floor(r * 2.8 + t * 3);
+      // 加密枝条上的松针簇，并从 f=0.06 就开始覆盖
+      const count = 7 + Math.floor(r * 3.4 + t * 3);
       for (let j = 0; j < count; j++) {
-        const f = 0.16 + 0.80 * (j + rng() * 0.5) / count;
+        const f = 0.06 + 0.90 * (j + rng() * 0.45) / count;
         const root = f < 0.52 ? p.clone().lerp(mid, f / 0.52) : mid.clone().lerp(end, (f - 0.52) / 0.48);
         const sign = j % 2 ? 1 : -1;
-        const ang = a + sign * (0.48 + rng() * 0.62);
-        const len = (0.24 + r * 0.22) * (0.75 + rng() * 0.45) * (1 - 0.40 * f);
+        const ang = a + sign * (0.42 + rng() * 0.65);
+
+        // 放大单簇尺寸，让松针团块自然重叠
+        const len = (0.34 + r * 0.28) * (0.78 + rng() * 0.42) * (1 - 0.34 * f) * cScale;
         const rise = 0.04 + rng() * 0.22;
-        const w = 0.24 + len * 0.52;
-        // Horizontal fan tuft + angled crest tuft for true 3D fullness
-        card(root, ang, len, rise, w, sign * (0.28 + rng() * 0.45), crownCenter, 2.3, 2.9, -0.07);
-        if (j % 2 === 0) {
-          card(root, ang + sign * 0.22, len * 0.92, rise + 0.12, w * 0.92, sign * (1.25 + rng() * 0.4), crownCenter, 2.3, 2.9, -0.05);
-        }
+        const w = (0.32 + len * 0.62) * Math.min(1.25, 0.4 + 0.6 * cScale);
+
+        // 由内向外渐变：树干附近暗且偏冷，枝梢亮且偏暖
+        const ao = 0.56 + 0.48 * f + 0.08 * t;
+        const tint = [
+          pineInnerTint[0] + (pineOuterTint[0] - pineInnerTint[0]) * f,
+          pineInnerTint[1] + (pineOuterTint[1] - pineInnerTint[1]) * f,
+          pineInnerTint[2] + (pineOuterTint[2] - pineInnerTint[2]) * f
+        ];
+
+        // 每簇都做横+斜双片交叉，消除平视单薄感
+        card(root, ang, len, rise, w, sign * (0.25 + rng() * 0.40), crownCenter, 2.3, 2.9, -0.07, tint, ao);
+        card(root, ang + sign * 0.20, len * 0.92, rise + 0.10, w * 0.94, sign * (1.15 + rng() * 0.45), crownCenter, 2.3, 2.9, -0.05, tint, ao * 1.04);
       }
-      // Lush terminal shoot rosette
-      card(end.clone().addScaledVector(polar(a, -0.14, -0.02), 1), a, 0.34 + 0.16 * (1 - t), 0.16 + 0.12 * t, 0.34, rng() * 0.6, crownCenter, 2.3, 2.9, -0.08);
-      card(end.clone().addScaledVector(polar(a, -0.12, -0.02), 1), a + 0.18, 0.32 + 0.14 * (1 - t), 0.20 + 0.12 * t, 0.32, 1.35 + rng() * 0.5, crownCenter, 2.3, 2.9, -0.06);
+
+      // 枝梢饱满新芽簇
+      const tipAo = 0.96 + 0.12 * t;
+      card(end.clone().addScaledVector(polar(a, -0.14, -0.02), 1), a, 0.42 + 0.18 * (1 - t), 0.16 + 0.12 * t, 0.44, rng() * 0.6, crownCenter, 2.3, 2.9, -0.08, pineOuterTint, tipAo);
+      card(end.clone().addScaledVector(polar(a, -0.12, -0.02), 1), a + 0.18, 0.38 + 0.16 * (1 - t), 0.20 + 0.12 * t, 0.40, 1.35 + rng() * 0.5, crownCenter, 2.3, 2.9, -0.06, pineOuterTint, tipAo);
     }
-    // Leader apex needle tuft
-    for (let i = 0; i < 5; i++) {
-      const a = i * TAU / 5 + rng() * 0.4;
-      card(axis(7.95), a, 0.36, 0.46, 0.38, rng() * 0.8, crownCenter, 2.3, 2.9, -0.05);
+
+    // Leader apex needle tuft (树顶加密)
+    for (let i = 0; i < 8; i++) {
+      const a = i * TAU / 8 + rng() * 0.35;
+      card(axis(7.85 + rng() * 0.25), a, 0.44, 0.48, 0.46, rng() * 0.8, crownCenter, 2.3, 2.9, -0.05, pineOuterTint, 1.08);
     }
   } else if (isWillow) {
     // Realistic tall Northeast Weeping Willow (垂柳):
@@ -374,7 +431,10 @@ function botanical(kind, variant) {
     }
 
     const crownCenter = axis(5.45);
-    const mainLimbs = 7;
+    const mainLimbs = willowParams ? Math.round(willowParams.mainLimbs) : 7;
+    const drapeScale = willowParams ? willowParams.drapeScale : 1.0;
+    const widthScale = willowParams ? willowParams.widthScale : 1.0;
+    const domeCount = willowParams ? Math.round(willowParams.domeCount) : 26;
     for (let k = 0; k < mainLimbs; k++) {
       const t = k / mainLimbs;
       const a = k * 2.39996 + rng() * 0.48;
@@ -401,8 +461,8 @@ function botanical(kind, variant) {
         for (const c of [1, 2, 3]) {
           const anchor = subPts[c].clone().add(polar(subA, 0.24, 0.44));
           const skirtFloor = 1.60 + rng() * 0.78;
-          const drapeLen = Math.max(1.85, Math.min(3.65, anchor.y - skirtFloor));
-          const curtainW = 1.18 + rng() * 0.44;
+          const drapeLen = Math.max(1.85, Math.min(3.65, anchor.y - skirtFloor)) * drapeScale;
+          const curtainW = (1.18 + rng() * 0.44) * widthScale;
           const outA = subA + (rng() - 0.5) * 0.85;
           willowCurtain(anchor, outA, drapeLen, curtainW, 0.44 + rng() * 0.24, crownCenter, 3.3, 2.8, 0.28);
         }
@@ -412,25 +472,25 @@ function botanical(kind, variant) {
       for (const idx of [2, 3, 4]) {
         const anchor = boughPts[idx].clone().add(polar(a, 0.28, 0.50));
         const skirtFloor = 1.50 + rng() * 0.80;
-        const drapeLen = Math.max(2.05, Math.min(3.85, anchor.y - skirtFloor));
+        const drapeLen = Math.max(2.05, Math.min(3.85, anchor.y - skirtFloor)) * drapeScale;
         const outA = a + (rng() - 0.5) * 0.72;
-        willowCurtain(anchor, outA, drapeLen, 1.24 + rng() * 0.40, 0.48 + rng() * 0.24, crownCenter, 3.3, 2.8, 0.30);
+        willowCurtain(anchor, outA, drapeLen, (1.24 + rng() * 0.40) * widthScale, 0.48 + rng() * 0.24, crownCenter, 3.3, 2.8, 0.30);
         if (idx === 4) {
-          willowCurtain(anchor.clone().add(v(0, 0.12, 0)), outA + 1.15, drapeLen * 0.88, 1.08, 0.32, crownCenter, 3.3, 2.8, 0.24);
+          willowCurtain(anchor.clone().add(v(0, 0.12, 0)), outA + 1.15, drapeLen * 0.88, 1.08 * widthScale, 0.32, crownCenter, 3.3, 2.8, 0.24);
         }
       }
     }
 
-    // Lush, full, softly undulating upper dome (26 layered plumes so crown top is rich & never bald!)
-    for (let i = 0; i < 26; i++) {
+    // Lush, full, softly undulating upper dome
+    for (let i = 0; i < domeCount; i++) {
       const a = i * 2.39996 + rng() * 0.45;
-      const ring = i / 26;
+      const ring = i / Math.max(1, domeCount);
       const rad = 0.12 + Math.sqrt(ring) * 1.92;
       const cloudWave = 0.32 * Math.sin(a * 3.0 + variant * 1.7);
       const domeH = 6.55 - 1.20 * Math.pow(rad / 1.98, 1.55) + cloudWave + (rng() - 0.5) * 0.28;
       const topAnchor = axis(domeH).add(polar(a, rad, 0));
-      const drapeLen = 2.45 + 1.10 * ring + rng() * 0.65;
-      willowCurtain(topAnchor, a, drapeLen, 1.32 + rng() * 0.40, 0.48 + rng() * 0.24, crownCenter, 3.3, 2.8, 0.30 * (1 - 0.35 * ring));
+      const drapeLen = (2.45 + 1.10 * ring + rng() * 0.65) * drapeScale;
+      willowCurtain(topAnchor, a, drapeLen, (1.32 + rng() * 0.40) * widthScale, 0.48 + rng() * 0.24, crownCenter, 3.3, 2.8, 0.30 * (1 - 0.35 * ring));
     }
   } else {
     // Northeast Poplar (杨树): tall, stately, upward-reaching multi-tier scaffold + full ovoid-columnar leaf crown
@@ -469,9 +529,10 @@ function botanical(kind, variant) {
         const end = fork.clone().add(polar(subA, subLen, subRise));
         stem(fork, end, 0.022 * (1 - 0.35 * t), 0.005, 4, 'poplarUpper');
 
-        // 4 volumetric curved poplar leaf clusters per twig
-        for (let i = 0; i < 4; i++) {
-          const cf = 0.22 + 0.78 * ((i + rng() * 0.4) / 4);
+        // Volumetric curved poplar leaf clusters per twig
+        const clustersPerTwig = 4;
+        for (let i = 0; i < clustersPerTwig; i++) {
+          const cf = 0.22 + 0.78 * ((i + rng() * 0.4) / clustersPerTwig);
           const root = fork.clone().lerp(end, cf);
           const cardA = subA + (rng() - 0.5) * 2.6;
           const cardLen = 0.62 + rng() * 0.44;
@@ -482,7 +543,8 @@ function botanical(kind, variant) {
       }
     }
     // Crown apex clusters for full poplar spire
-    for (let i = 0; i < 8; i++) {
+    const apexCount = 8;
+    for (let i = 0; i < apexCount; i++) {
       const a = i * 2.39996 + rng() * 0.5;
       const root = axis(5.65 + rng() * 0.65).add(polar(a, rng() * 0.42, 0));
       card(root, a, 0.65 + rng() * 0.35, 0.65 + rng() * 0.55, 0.78 + rng() * 0.28, rng() * Math.PI, crownCenter, 2.25, 2.85, 0.04);
@@ -638,13 +700,13 @@ function createBarkMaterial(kind, map, normalMap) {
         // Traditional Chinese campus limewash band on lower trunk
         diffuseColor.rgb = vec3(0.56, 0.55, 0.50) + diffuseColor.rgb * 0.42;
       } else if (vMapUv.y > 18.0) {
-        // Authentic Northeast poplar pale gray-green smooth upper bark with dark diamond lenticels
+        // Subtle Northeast poplar grey-brown upper bark (linear space: ~0.12, NOT chalk white)
         float hP = vMapUv.y - 24.0;
-        float band = smoothstep(0.0, 2.0, hP);
+        float band = smoothstep(1.9, 4.2, hP);
         vec2 lc = vec2(fract(vMapUv.x * 7.0) - 0.5, fract(hP * 2.2 + floor(vMapUv.x * 7.0) * 0.37) - 0.5);
         float lenticel = 1.0 - smoothstep(0.06, 0.14, abs(lc.x) * 0.55 + abs(lc.y) * 1.45);
-        vec3 paleBark = mix(diffuseColor.rgb * 1.25 + vec3(0.18, 0.20, 0.17), vec3(0.46, 0.48, 0.42), 0.52);
-        diffuseColor.rgb = mix(diffuseColor.rgb, paleBark * (1.0 - 0.32 * lenticel), band * 0.78);
+        vec3 paleBark = mix(diffuseColor.rgb * 1.18 + vec3(0.025, 0.026, 0.020), vec3(0.125, 0.128, 0.105), 0.42);
+        diffuseColor.rgb = mix(diffuseColor.rgb, paleBark * (1.0 - 0.24 * lenticel), band * 0.55);
       }
       if (uEnvSnow > 0.01) {
         float frost = smoothstep(0.42, 0.85, normalize(vBarkNorm).y) * 0.68 * uEnvSnow;
@@ -660,11 +722,13 @@ function createBarkMaterial(kind, map, normalMap) {
 
 // A campus-wide batch defeats both eye and shadow frustum tests. Reuse
 // geometry and materials, but let Three cull local groups independently.
-function addGrove(scene, source, seasonal) {
+export const estateGrove = new T.Group();
+function addGrove(scene, source, seasonal, rows=[]) {
   const tiles = new Map(), m = new T.Matrix4(), c = new T.Color();
+  const created = [];
   for (let i=0; i<source.count; i++) {
     source.getMatrixAt(i,m);
-    const key = Math.floor(m.elements[12]/52)*1024 + Math.floor(m.elements[14]/52);
+    const key = (rows[i]?.estate ? 'estate:' : '') + (Math.floor(m.elements[12]/52)*1024 + Math.floor(m.elements[14]/52));
     if (!tiles.has(key)) tiles.set(key,[]);
     tiles.get(key).push(i);
   }
@@ -682,9 +746,11 @@ function addGrove(scene, source, seasonal) {
     });
     tile.computeBoundingSphere();
     tile.boundingSphere.radius += 1; // Wind displacement
-    scene.add(tile);
+    (rows[indices[0]]?.estate ? estateGrove : scene).add(tile);
     seasonal?.push(tile);
+    created.push({ tile, indices });
   }
+  return created;
 }
 
 export async function plant(scene, manifest, mobile, campus) {
@@ -745,10 +811,18 @@ export async function plant(scene, manifest, mobile, campus) {
     speciesManifest[classifyDeciduous(tree)].push(tree);
   }
 
+  scene.add(estateGrove);
+  for (const tree of estateTrees) {
+    const entry = { ...tree, estate: true };
+    if (tree.species === 'willow') speciesManifest.willow.push(entry);
+    else speciesManifest.poplar.push(entry);
+  }
+  speciesManifest.bush.push(...estateShrubs.map(s => ({ ...s, estate: true })));
+
   const leafConfig = {
     poplar: { tex: poplarTex, color: 0xc2d4b8, rough: 0.78, env: 0.14, sss: 0.88, sssTint: 0xd2ec72, wind: 1.05, variants: 4 },
     willow: { tex: willowTex, color: 0xb6cc9e, rough: 0.76, env: 0.14, sss: 1.02, sssTint: 0xdcf074, wind: 1.25, variants: 4 },
-    pine:   { tex: pineTex,   color: 0xa8c0a2, rough: 0.92, env: 0.06, sss: 0.42, sssTint: 0x8ec858, wind: 0.65, variants: 4 },
+    pine:   { tex: pineTex,   color: 0x59b17f, rough: 0.66, env: 0.07, sss: 0.18, sssTint: 0x5c7546, wind: 0.35, variants: 4 },
     bush:   { tex: shrubTex,  color: 0xbccfAE, rough: 0.80, env: 0.12, sss: 0.72, sssTint: 0xc4e268, wind: 0.85, variants: 3 },
   };
 
@@ -766,7 +840,11 @@ export async function plant(scene, manifest, mobile, campus) {
   applyFoliageShader(winterWillowMat, 'willow', 0.18, 0xc8b896, 1.15);
 
   const rand = generator(201007);
-  for (const [kind, trees] of Object.entries(speciesManifest)) {
+  const willowMeshes = [];
+  let willowLeafMat = null;
+  const maturePines = speciesManifest.pine.filter(t => t.mature);
+  speciesManifest.pine = speciesManifest.pine.filter(t => !t.mature);
+  for (const [kind, trees, mature] of [...Object.entries(speciesManifest), ['pine', maturePines, true]]) {
     if (!trees.length) continue;
     const cfg = leafConfig[kind];
     const woodMat = createBarkMaterial(kind, kind === 'pine' ? firTex : barkTex, normalMap);
@@ -780,6 +858,7 @@ export async function plant(scene, manifest, mobile, campus) {
       envMapIntensity: cfg.env,
       alphaTest: 0.42,
     });
+    if (kind === 'willow') willowLeafMat = leafMat;
     applyFoliageShader(leafMat, kind, cfg.sss, cfg.sssTint, cfg.wind);
 
     const variants = cfg.variants;
@@ -788,17 +867,22 @@ export async function plant(scene, manifest, mobile, campus) {
       if (!group.length) continue;
       const transforms = group.map(tree => {
         const dummy = new T.Object3D();
-        const groundY = snapGroundY(tree.x, tree.y, tree.z);
+        const groundY = tree.estate ? tree.y : snapGroundY(tree.x, tree.y, tree.z);
         dummy.position.set(tree.x, groundY, tree.z);
         dummy.rotation.y = tree.ry;
-        const rBase = kind === 'willow' ? 1.04 : kind === 'poplar' ? 0.96 : 1.0;
-        const hBase = kind === 'poplar' ? 1.08 : kind === 'willow' ? 0.95 : 1.0;
+        const rBase = kind === 'willow' ? 1.04 : kind === 'poplar' ? 0.96 : 0.74;
+        const hBase = kind === 'poplar' ? 1.08 : kind === 'willow' ? 0.95 : 0.74;
         const r = tree.s * rBase * (0.86 + rand() * 0.24);
         dummy.scale.set(r, tree.s * hBase * (0.93 + rand() * 0.15), r * (0.90 + rand() * 0.20));
         dummy.updateMatrix();
         return dummy.matrix;
       });
-      const [woodGeo, leafGeo] = botanical(kind, id);
+      const [woodGeo, leafGeo] = botanical(kind, id, mature, null);
+      let willowEntry = null;
+      if (kind === 'willow') {
+        willowEntry = { id, mature, woodTiles: [], leafTiles: [], baseMatrices: transforms.map(m => m.clone()) };
+        willowMeshes.push(willowEntry);
+      }
       [woodGeo, leafGeo].forEach((g, i) => {
         if (!g) return;
         const mesh = new T.InstancedMesh(g, i ? leafMat : woodMat, group.length);
@@ -820,7 +904,8 @@ export async function plant(scene, manifest, mobile, campus) {
         });
         const seasonal = i === 1 && kind !== 'pine';
         if (seasonal) mesh.visible = envUniforms.uSnow.value < 0.5;
-        addGrove(scene,mesh,seasonal ? deciduousShootMeshes : null);
+        const tiles = addGrove(scene,mesh,seasonal ? deciduousShootMeshes : null,group);
+        if (willowEntry) willowEntry[i ? 'leafTiles' : 'woodTiles'].push(...tiles);
         if (i === 1 && kind !== 'pine') {
 
           if (kind === 'willow') {
@@ -837,6 +922,60 @@ export async function plant(scene, manifest, mobile, campus) {
             addGrove(scene,winterMesh,winterWillowMeshes);
           }
         }
+      });
+    }
+  }
+
+  if (willowMeshes.length && willowLeafMat) {
+    const tmpScale = new T.Matrix4();
+    const tmpMat = new T.Matrix4();
+    const applyScale = (s) => {
+      tmpScale.makeScale(s, s, s);
+      for (const entry of willowMeshes) {
+        for (const list of [entry.woodTiles, entry.leafTiles]) {
+          for (const { tile, indices } of list) {
+            indices.forEach((id, j) => {
+              tmpMat.multiplyMatrices(entry.baseMatrices[id], tmpScale);
+              tile.setMatrixAt(j, tmpMat);
+            });
+            tile.instanceMatrix.needsUpdate = true;
+            tile.computeBoundingSphere();
+            if (tile.boundingSphere) tile.boundingSphere.radius += 1;
+          }
+        }
+      }
+    };
+    const applyMat = (p) => {
+      willowLeafMat.color.set(p.color);
+      willowLeafMat.roughness = p.rough;
+      willowLeafMat.envMapIntensity = p.env;
+      willowLeafMat.needsUpdate = true;
+    };
+    const rebuildWillows = (p) => {
+      for (const entry of willowMeshes) {
+        const [newWood, newLeaf] = botanical('willow', entry.id, entry.mature, p);
+        const replaceTiles = (tiles, newGeo) => {
+          if (!newGeo || !tiles.length) return;
+          const oldGeo = tiles[0].tile.geometry;
+          for (const { tile } of tiles) {
+            tile.geometry = newGeo;
+          }
+          if (oldGeo && oldGeo !== newGeo) oldGeo.dispose();
+        };
+        replaceTiles(entry.woodTiles, newWood);
+        replaceTiles(entry.leafTiles, newLeaf);
+      }
+    };
+    if (typeof window !== 'undefined' && new URLSearchParams(window.location.search).has('willowTuner')) {
+      mountWillowTuner({
+        onScaleChange: applyScale,
+        onMaterialChange: applyMat,
+        onRebuild: rebuildWillows,
+        onReset: () => {
+          applyScale(DEFAULT_WILLOW_PARAMS.scale);
+          applyMat(DEFAULT_WILLOW_PARAMS);
+          rebuildWillows(null);
+        },
       });
     }
   }

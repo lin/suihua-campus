@@ -1,3 +1,5 @@
+import drains310 from '../../scripts/g1_drains310.json';
+import {addRural, enhanceOutskirtsMaterials} from './outdoor240.js';
 import square231 from '../../scripts/square231.json';
 import g1Pots from '../../scripts/g1_pots220.json';
 import bins from '../../scripts/bins174.json';
@@ -6,7 +8,14 @@ import { groundFinish } from './ground.js';
 import * as T from 'three';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { DRACOLoader } from 'three/examples/jsm/loaders/DRACOLoader.js';
+import { KTX2Loader } from 'three/examples/jsm/loaders/KTX2Loader.js';
 import layout from '../../scripts/layout_overrides.json';
+import buildingNames from './data/building_names.json';
+
+const placeName = (key, fallback = '') =>
+  buildingNames.buildings[key]?.displayName ??
+  buildingNames.landmarks[key]?.displayName ??
+  fallback;
 
 import flags from '../../scripts/flags35.json';
 import relief from '../../scripts/satellite_camera.json';
@@ -28,6 +37,8 @@ satellite.src=satelliteURL;
 const blend=document.querySelector('#blend');
 blend.value=Math.max(0,Math.min(100,Number(new URLSearchParams(location.search).get('overlay'))||0));
 const views = {
+  apron296:[-65,21,36,35,'西侧台阶草坪'],
+  avenue295:[-77.25,44,48,27,'主路两级坡'],
   bins:[27,56,177,116,'垃圾桶分布'],
   square229:[-115,36,108,89,'高三广场花坛与自行车'],
   potsG1:[78,50,66,122,'高一楼北侧盆花'],
@@ -37,10 +48,13 @@ const views = {
   north95:[-189,108,39,53,'北门小棚与寝室旁公厕'],
   service93:[-151,142,70,46,'热水房、烟囱与超市'],
   coal:[-177,151,60,59,'锅炉房煤场'],
+  library260:[-116.735,114.4,22,13,'图书馆凹口与屋顶'],
+  service247:[-118,130,69,66,'图书馆与大食堂'],
   library:[-119,108,93,48,'图书馆与体育馆'],
-  lawns225:[-113.5,125,74,35,'食堂与两馆绿带'],
+  lawns225:[-113.5,125,74,35,'大食堂与两馆绿带'],
   brick225:[-168.5,10.7,33,21,'高三楼西侧铺砖'],
-  mess:[-106,147,76,55,'食堂、超市与寝室'],
+  mess:[-106,147,76,55,'大食堂、超市与寝室'],
+  av302:[-163,100.5,55,43,'阶梯教室'],
   service:[-134,131,143,101,'生活区'],
   dining:[-188,16,47,29,'餐厅平地与高三北端台阶'],
   gym:[-90,99,58,51,'体育馆'],
@@ -53,6 +67,7 @@ const views = {
   senior:[-161,42,52,62,"高三楼"],
   flags:[(flags.cx+layout.main_teaching_building.cx)/2,flags.cy,56,34,'南门旗杆'],
   gap:[98,(relief.outlines.north_end_block[2][1]+relief.outlines.art[0][1])/2,56,42,'楼间距'],
+  tech318:[-117.045,71.8,25,18,'科技楼正门'],
   strip:[-84,40,51,79,'广场台阶'],
   northWC:[-185,102,32,36,"高三公厕"],
   wc:[149,145,65,42,'公厕入口'],
@@ -62,6 +77,7 @@ const views = {
   arcade:[-161,72,42,31,"连廊入口"],
   corridor:[-139,65,95,65,'高三连廊'],
   park232:[0,85,144,82,'中心草坪路缘石'],
+  life242:[42,14,8,5,'多彩生活'],
   park:[1,66,195,127,'中心公园'],
   curbs:[layout.track_field.cx+32,81,32,45,'跑道南侧路缘石'],
   roof235:[-129,95,148,176,'高三楼与图书馆屋顶'],
@@ -74,10 +90,13 @@ const views = {
   portal:[-1,-9,82,46,'正门细部'],
   gate:[5,-1,310,106,'正门沿线'],
   artSouth:[layout.art_building.cx+6,layout.art_building.cy-6.5,32,23,'艺术楼南门'],
-  art:[94,133,69,80,'艺术楼'],
-  main:[100,40,87,139,'高一教学楼'],
+  art:[94,133,69,80,placeName('art_building','艺术楼')],
+  main:[100,40,87,139,placeName('main_teaching_building','主教学楼')],
   all: [8,65,464,244,'全校'],
   west: [-143,92,163,181,'北侧生活区'],
+  shops321: [-267,19,81,35,'校外商服'],
+  street321: [-34,65,565,295,'全校及商服'],
+  estate239: [-246,55,175,153,'寝室外街区'],
   dorm: [-185,43,62,80,'高一寝室'],
 };
 const params = new URLSearchParams(location.search);
@@ -141,19 +160,21 @@ scene.add(sun,sun.target);
 const loader=new GLTFLoader();
 const BASE = import.meta.env.BASE_URL;
 const draco=new DRACOLoader().setDecoderPath(`${BASE}draco/`).setDecoderConfig({type:'js'}).setWorkerLimit(1);
+const ktx2=new KTX2Loader().setTranscoderPath(`${BASE}basis/`).detectSupport(renderer);
 loader.setDRACOLoader(draco);
+loader.setKTX2Loader(ktx2);
 const trees=new T.Group();
 scene.add(trees);
 const wingLabels=Object.entries(layout.buildings_wings).flatMap(([key,b])=>{
   if(/Connector|Front/.test(key)) return [];
-  const title=({Utility_Bathhouse:'两层小楼',Supermarket:'超市（三层）',Student_Teacher_Canteen:'餐厅附楼',Tech_Review_Main:'科技楼'})[key] ?? b.名称.slice(2);
-  return [[b.cx,b.cy,title]];
+  const title=placeName(key, b.名称.slice(2));
+  return [[b.cx,b.cy,title,key]];
 });
-const labelAt=({cx,cy},name)=>[cx,cy,name];
-const labels=[...wingLabels,labelAt(layout.main_teaching_building,'高一教学楼'),
-  labelAt(flags,'旗杆'),labelAt(layout.art_building,'艺术楼'),[84,148,'报告厅'],
-  labelAt(layout.basketball_zone,'篮球场'),labelAt(layout.track_field,'运动场'),
-  labelAt(layout.sculpture_plaza,'中心广场'),[-1.5,-8.79,'正门'],[...site.northGate,'北门']];
+const labelAt=({cx,cy},key,fallback='')=>[cx,cy,placeName(key,fallback),key];
+const labels=[...wingLabels,labelAt(layout.main_teaching_building,'main_teaching_building','主教学楼'),
+  labelAt(flags,'flags','旗杆'),labelAt(layout.art_building,'art_building','艺术楼'),[84,148,placeName('auditorium','演播厅'),'auditorium'],
+  labelAt(layout.basketball_zone,'basketball_zone','篮球场'),labelAt(layout.track_field,'track_field','运动场'),
+  labelAt(layout.sculpture_plaza,'sculpture_plaza','雕塑广场'),[-1.5,-8.79,placeName('main_gate','正门'),'main_gate'],[...site.northGate,placeName('north_gate','北门'),'north_gate']];
 const wings=layout.buildings_wings;
 const dorm=wings.G1_Dorm;
 const doors=Object.entries(site.dormBays).map(([i,label])=>[dorm.cy-dorm.l/2+(Number(i)+.5)*dorm.l/16,label]);
@@ -255,11 +276,26 @@ function draw(){
     }
     ctx.restore();
   }
+  if(view==='avenue295' && enabled('names')){
+    ctx.save();
+    ctx.strokeStyle='#00726b';
+    ctx.lineWidth=2;
+    for(const [x,z] of [[-96,1.63],[-86,.84],[-68.5,.84],[-58.5,.055]]){
+      ctx.beginPath();
+      ctx.moveTo(...project(x,Math.min(36.5,36.014-(x+64)*.486/28),z));
+      ctx.lineTo(...project(x,51.5-Math.max(0,x+64)*1.7145/83,z));
+      ctx.stroke();
+    }
+    ctx.restore();
+    for(const [x,z,label] of [[-91,1.235,'北坡 7.9%'],[-77.25,.84,'水平平台 17.5 m'],[-63.5,.4475,'南坡 7.85%']])
+      tag(...project(x,44,z),label,'#075959ed',13);
+  }
   if(enabled('walls')){
     ctx.save();
     ctx.lineJoin='round';
     ctx.setLineDash(px<4?[3,2]:[5,4]);
     for(const [name,points] of Object.entries(relief.outlines)){
+      if(name==='Library' && view==='library260')continue;
       ctx.beginPath();
       points.forEach((p,i)=>i?ctx.lineTo(...project(...p)):ctx.moveTo(...project(...p)));
       ctx.closePath();
@@ -304,19 +340,39 @@ function draw(){
       ctx.restore();
       if(W>440)tag(W-105,H-83,'进校方向向右偏 '+relief.gateAngle+'°','#095262ed',12);
     }
-    if(['service','coal','west','library','mess','lawns225'].includes(view) && oblique() && +blend.value){
+    if((view==='library260' || (['service','coal','west','library','mess','lawns225','av302'].includes(view) && oblique() && +blend.value))){
       ctx.save();
       ctx.setLineDash([6,4]);
       for(const [key,height] of Object.entries(relief.serviceEaves)){
+        if(view==='av302' && key!=='AudioVisual_Bldg')continue;
+        if(key==='AudioVisual_Bldg'){
+          for(const [west,east,h] of [[85.5,111.75,9.96],[111.75,115.5,6.16]]){
+            ctx.beginPath();
+            ctx.moveTo(...project(-170.5,west,h));
+            ctx.lineTo(...project(-155.5,west,h));
+            ctx.lineTo(...project(-155.5,east,h));
+            ctx.lineTo(...project(-170.5,east,h));
+            ctx.closePath();
+            ctx.strokeStyle='#163943bb';ctx.lineWidth=3;ctx.stroke();
+            ctx.strokeStyle='#56faff';ctx.lineWidth=1.6;ctx.stroke();
+          }
+          continue;
+        }
         const z=relief.outlines[key][0][2]+height;
         ctx.beginPath();
-        relief.outlines[key].forEach(([x,y],i)=>i?ctx.lineTo(...project(x,y,z)):ctx.moveTo(...project(x,y,z)));
+        const line=key==='Library'?relief.libraryEaves:relief.outlines[key].map(([x,y])=>[x,y,z]);
+        line.forEach((p,i)=>i?ctx.lineTo(...project(...p)):ctx.moveTo(...project(...p)));
         ctx.closePath();
         ctx.strokeStyle='#163943bb';ctx.lineWidth=3;ctx.stroke();
         ctx.strokeStyle='#56faff';ctx.lineWidth=1.6;ctx.stroke();
       }
       ctx.restore();
       if(W>440)tag(W-90,H-81,'青色虚线 · 墙顶投影','#095262ed',12);
+    }
+    if(view==='av302' && !oblique()){
+      tag(X(-163),Y(113.6),'东端一层');
+      tag(X(-163),Y(98),'主体二层');
+      tag(X(-162.3425),Y(85.5),'西门');
     }
     if(['service','mess','library'].includes(view) && !oblique()){
       const books=view==='library';
@@ -420,23 +476,59 @@ function draw(){
     ctx.restore();
     if(!special && ['all','west','gate','dorm'].includes(view)) tag(W-75,H-27,'橙色虚线 · 待核','#713f17e8',12);
     if(['all','west','service','coal'].includes(view) && px>2.5)tag(X(-184),Y(150),'煤场');
-    for(const [x,y,title] of labels) {
-      if(px<4 && ['红顶矮房','红顶楼','食堂北侧小楼','餐厅附楼','高三公厕','报告厅'].includes(title))continue;
-      if(px<2.3 && !['高一教学楼','高三教学楼','篮球场','运动场','正门','艺术楼','北门'].includes(title)) continue;
-      if(view==='courts' && title==='篮球场') continue;
-      if(view==='main' && title==='高一教学楼') continue;
-      if(view==='art' && title==='报告厅') continue;
-      tag(...project(x,y),title);
+    if(view==='bend')tag(X(-79),Y(-10),'沿街缓坡','#326433');
+    if(view==='north95')tag(X(-188),Y(118),'铁皮屋面','#326433');
+    if(view==='shops321'){
+      const a=-9.4*Math.PI/180;
+      const point=(i,j)=>project(-267+i*Math.cos(a)-j*Math.sin(a),22+i*Math.sin(a)+j*Math.cos(a));
+      const shops=['MP3音乐','打字复印','','益民药店','晨光文具','台球厅','松江大饭店','','麻辣烫','冬梅超市','',''];
+      shops.forEach((title,k)=>{
+        const i=(k-5.5)*5.6;
+        if(title)tag(...point(i+([6,9].includes(k)?2.8:0),k%2?-1.7:1.7),title,k===9?'#066344':'#102f39ee',14);
+        tag(...point(i,-8.7),String(12-k),[9,10].includes(k)?'#066344':'#574538',13);
+      });
+    }
+    if(view==='street321')tag(...project(-246,16),'冬梅超市','#066344',13);
+    const visibleLabels = view === 'estate239'
+      ? [...labels,[-297,27,'MP3音乐'],[-263,20,'松江大饭店'],[-254,11,'麻辣烫'],[-246,19,'冬梅超市'],[-275,101,'红顶平房'],[-267,62,'住宅小院'],[-290,66,'北侧住宅'],[-244,66,'南侧住宅'],[-335,76,'平房区']]
+      : labels;
+    for(const [x,y,title,key] of visibleLabels) {
+      if(px<4 && ['RedAnnex','Canteen_NorthAnnex','Student_Teacher_Canteen','G3_Restroom','auditorium'].includes(key))continue;
+      if(px<2.3 && !['main_teaching_building','G3_Teaching','basketball_zone','track_field','main_gate','art_building','north_gate'].includes(key)) continue;
+      if(view==='courts' && key==='basketball_zone') continue;
+      if(view==='main' && key==='main_teaching_building') continue;
+      if(view==='art' && key==='auditorium') continue;
+      const caption = view==='all' ? ({Supermarket:'超市'})[key] ?? title : title;
+      tag(...project(x,y),caption);
+    }
+    if(view==='life242') tag(...project(40.3,14),'多彩生活 · 题字朝北','#634012ed',14);
+    if(view==='main'||view==='art'){
+      // Highlight downpipe axes only in the local labelled views.
+      const pipes=view==='main' ? drains310.flatMap(([y,n,s])=>[[n-.115,y],[s+.115,y]]) :
+        [137.42,129.05,120.72].map(y=>[98.13,y]);
+      ctx.save();
+      for(const [x,y] of pipes){
+        const [u,v]=project(x,y,.2);
+        ctx.beginPath();ctx.arc(u,v,3.2,0,2*Math.PI);
+        ctx.fillStyle='#21788c';ctx.fill();ctx.strokeStyle='white';ctx.lineWidth=1;ctx.stroke();
+      }
+      ctx.restore();
     }
     if(view==='artSouth'||view==='art'){
-      const [x,y]=project(layout.art_building.cx+7.65,layout.art_building.cy-6.5,3.8);
-      tag(x+68,y,'← 艺术楼南门','#664424ef',14);
+      const [x,y]=project(110.68,125.2,.14);
+      tag(x+108,y,'← 艺术楼南门 · 三级台阶','#664424ef',14);
     }
     if(view==='northWC'){
       tag(...project(-180,88+28/12),'左门 · 上二楼');
       tag(...project(-180,102+28/12),'右门 · 一楼');
     }
-    if(['mess','lawns225','service'].includes(view)) tag(...project(-113.5,129.6,1.64),'第一食堂入口','#215799');
+    if(view==='library260')tag(...project(-116.735,119.3,0),'拱窗墙内退约 0.95 米','#215799',14);
+    if(view==='service247'){
+      for(const [x,y,z,label] of [[-131.016,132,1.65,'出口'],[-126.984,132,1.65,'入口'],[-113.5,130,1.65,placeName('Large_Canteen','大食堂')],[-116.735,118.5,1.65,placeName('Library','图书馆')]]){
+        tag(...project(x,y,z),label,'#215799',12);
+      }
+    }
+    if(['mess','lawns225','service'].includes(view)) tag(...project(-113.5,129.6,1.64),`${placeName('Large_Canteen','大食堂')}入口`,'#215799');
     if(!special && px>=4.5) {
       const bridge=wings.G3_Tech_Connector;
       tag(X(bridge.cx-bridge.w/2+site.bridgeWidth/2),Y(bridge.cy),'高三连廊');
@@ -483,14 +575,20 @@ function draw(){
       entry(-64.56,120.5,'寝室缓阶');
       entry(-64.56,88,'体育馆缓阶');
       const lib=wings.Library,g3=wings.G3_Dorm;
-      entry(lib.cx+site.libraryDoorOffset,lib.cy+lib.l/2+2,'图书馆入口');
+      if(!['service247','library260'].includes(view)) entry(lib.cx+site.libraryDoorOffset,lib.cy+lib.l/2+2,'图书馆入口');
       entry(g3.cx,g3.cy-g3.l/2-1.5,'四级台阶');
       if(view==='dining'){
+        entry(-191.205,20.69,'北窗');
+        entry(-186.81,20.59,'南门');
         entry(-195,16.28,'门前平地');
         entry(-177,13,'高三北端五级');
         entry(-193,8.7,'沿墙草坪');
       }
-      for(const {name,building,offset,signOffset} of site.dining){
+      if(view==='estate239'){
+        entry(-199,16,'第三餐厅');
+        entry(-195,8,'第四餐厅');
+        entry(-185,16,'教师餐厅');
+      }else for(const {name,building,offset,signOffset} of site.dining){
         const b=wings[building];
         entry(b.cx+(signOffset??offset),b.cy-b.l/2-2,name);
       }
@@ -629,7 +727,7 @@ function setBlend(){
 blend.oninput=setBlend;
 setBlend();
 addEventListener('resize',resize);
-if (!['all','field','park','dining','street','approach','bend','rampTrees','lawns225'].includes(view)) document.getElementById('trees').setAttribute('aria-pressed','false');
+if (!['all','estate239','field','park','dining','street','approach','bend','rampTrees','lawns225'].includes(view)) document.getElementById('trees').setAttribute('aria-pressed','false');
 resize();
 reset(view);
 async function init(){
@@ -640,6 +738,11 @@ async function init(){
   campus.traverse(o=>{if(o.isMesh)o.castShadow=o.receiveShadow=true;});
   groundFinish(campus,renderer);
   scene.add(campus);
+  await loader.loadAsync(`${BASE}outskirts241.glb`).then(async ({scene: outside}) => {
+    enhanceOutskirtsMaterials(outside, 2);
+    await addRural(outside, false, loader);
+    scene.add(outside);
+  }).catch(error => console.warn("校外场景加载失败", error));
   await plant(trees,manifest);
   draco.dispose();
   ready=true;draw();status.hidden=true;
